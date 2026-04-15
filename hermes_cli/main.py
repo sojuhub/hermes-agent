@@ -3515,15 +3515,21 @@ def _invalidate_update_cache():
     ``hermes update``, every profile is now current.
     """
     homes = []
+    seen = set()
     # Default profile home (Docker-aware — uses /opt/data in Docker)
-    from hermes_constants import get_default_hermes_root
+    from hermes_constants import get_default_hermes_root, get_hermes_home
     default_home = get_default_hermes_root()
-    homes.append(default_home)
+    current_home = get_hermes_home()
+    for home in [current_home, default_home]:
+        if home not in seen:
+            seen.add(home)
+            homes.append(home)
     # Named profiles under <root>/profiles/
     profiles_root = default_home / "profiles"
     if profiles_root.is_dir():
         for entry in profiles_root.iterdir():
-            if entry.is_dir():
+            if entry.is_dir() and entry not in seen:
+                seen.add(entry)
                 homes.append(entry)
     for home in homes:
         try:
