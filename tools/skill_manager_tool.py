@@ -668,8 +668,10 @@ SKILL_MANAGE_SCHEMA = {
         "If you used a skill and hit issues not covered by it, patch it immediately.\n\n"
         "After difficult/iterative tasks, offer to save as a skill. "
         "Skip for simple one-offs. Confirm with user before creating/deleting.\n\n"
-        "Good skills: trigger conditions, numbered steps with exact commands, "
-        "pitfalls section, verification steps. Use skill_view() to see format examples."
+        "Good skills: include explicit trigger conditions, a 'When to Use' "
+        "section, a short connections map (parent/child/related/fallback skills), "
+        "numbered steps with exact commands, pitfalls, and verification steps. "
+        "Use skill_view() to see format examples."
     ),
     "parameters": {
         "type": "object",

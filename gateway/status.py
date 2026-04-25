@@ -20,6 +20,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from hermes_constants import get_hermes_home
+from state_labels import gateway_state_label_ko, platform_state_label_ko
 from typing import Any, Optional
 
 _GATEWAY_KIND = "hermes-gateway"
@@ -158,6 +159,7 @@ def _build_runtime_status_record() -> dict[str, Any]:
     payload = _build_pid_record()
     payload.update({
         "gateway_state": "starting",
+        "gateway_state_ko": gateway_state_label_ko("starting"),
         "exit_reason": None,
         "restart_requested": False,
         "active_agents": 0,
@@ -239,6 +241,9 @@ def write_runtime_status(
 
     if gateway_state is not _UNSET:
         payload["gateway_state"] = gateway_state
+        payload["gateway_state_ko"] = gateway_state_label_ko(gateway_state)
+    elif "gateway_state" in payload:
+        payload["gateway_state_ko"] = gateway_state_label_ko(payload.get("gateway_state"))
     if exit_reason is not _UNSET:
         payload["exit_reason"] = exit_reason
     if restart_requested is not _UNSET:
@@ -250,6 +255,9 @@ def write_runtime_status(
         platform_payload = payload["platforms"].get(platform, {})
         if platform_state is not _UNSET:
             platform_payload["state"] = platform_state
+            platform_payload["state_ko"] = platform_state_label_ko(platform_state)
+        elif "state" in platform_payload:
+            platform_payload["state_ko"] = platform_state_label_ko(platform_payload.get("state"))
         if error_code is not _UNSET:
             platform_payload["error_code"] = error_code
         if error_message is not _UNSET:

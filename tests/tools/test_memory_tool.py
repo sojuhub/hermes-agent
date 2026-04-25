@@ -26,6 +26,11 @@ class TestMemorySchema:
         assert "temporary task state" in description
         assert ">80%" not in description
 
+    def test_runtime_feedback_requires_real_fix_not_memory_only(self):
+        description = MEMORY_SCHEMA["description"]
+        assert "memory alone is not enough" in description
+        assert "update the real code/config/skill" in description
+
 
 # =========================================================================
 # Security scanning

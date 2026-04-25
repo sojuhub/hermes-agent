@@ -294,6 +294,8 @@ HERMES_BACKGROUND_NOTIFICATIONS=result
 
 :::tip
 Background tasks on messaging platforms are fire-and-forget — you don't need to wait or check on them. Results arrive in the same chat automatically when the task finishes.
+
+Notification format is result-first by default: the useful output comes first, then metadata like process id/status, so lock-screen previews show the important part instead of a wrapper header.
 :::
 
 ## Service Management

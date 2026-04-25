@@ -14,7 +14,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from gateway.config import GatewayConfig, Platform
-from gateway.run import GatewayRunner
+from gateway.run import GatewayRunner, _format_gateway_process_notification
 
 
 # ---------------------------------------------------------------------------
@@ -127,7 +127,7 @@ class TestLoadBackgroundNotificationsMode:
                 None,  # process disappears → watcher exits
             ],
             1,
-            "is still running",
+            "Background process output update.",
         ),
         # result mode: running output → no update
         (
@@ -151,7 +151,7 @@ class TestLoadBackgroundNotificationsMode:
             "result",
             [SimpleNamespace(output_buffer="done\n", exited=True, exit_code=0)],
             1,
-            "finished with exit code 0",
+            "Background process finished.",
         ),
         # error mode: exit 0 → no notification
         (
@@ -165,14 +165,14 @@ class TestLoadBackgroundNotificationsMode:
             "error",
             [SimpleNamespace(output_buffer="traceback\n", exited=True, exit_code=1)],
             1,
-            "finished with exit code 1",
+            "Background process finished.",
         ),
         # all mode: exited → notifies
         (
             "all",
             [SimpleNamespace(output_buffer="ok\n", exited=True, exit_code=0)],
             1,
-            "finished with exit code 0",
+            "Background process finished.",
         ),
     ],
 )
@@ -243,3 +243,27 @@ async def test_no_thread_id_sends_no_metadata(monkeypatch, tmp_path):
     assert adapter.send.await_count == 1
     _, kwargs = adapter.send.call_args
     assert kwargs["metadata"] is None
+
+
+def test_format_gateway_process_notification_is_result_first():
+    evt = {
+        "type": "watch_match",
+        "session_id": "proc_123",
+        "command": "tail -f app.log",
+        "pattern": "ERROR",
+        "output": "ERROR: boom",
+    }
+
+    text = _format_gateway_process_notification(evt)
+
+    assert text is not None
+    assert text.startswith("[SYSTEM: Watch pattern matched:\nERROR: boom")
+    assert "pattern: ERROR" in text
+    assert "process: proc_123" in text
+    assert "command: tail -f app.log" in text
+
+
+def test_format_gateway_process_notification_watch_disabled_is_wrapped():
+    text = _format_gateway_process_notification({"type": "watch_disabled", "message": "Watches disabled."})
+
+    assert text == "[SYSTEM: Watches disabled.]"

@@ -64,6 +64,35 @@ def _apply_skill_fields(job: Dict[str, Any]) -> Dict[str, Any]:
     return normalized
 
 
+def _read_current_model_defaults() -> tuple[str, str, str]:
+    """Return the currently configured model, provider, and base URL.
+
+    Cron jobs should inherit the active model/provider when the caller does not
+    explicitly pin them. This keeps newly-created jobs aligned with the model
+    the user most recently selected via ``hermes model`` / ``/model``.
+    """
+    try:
+        from hermes_cli.config import load_config
+
+        cfg = load_config() or {}
+        model_cfg = cfg.get("model")
+        if isinstance(model_cfg, dict):
+            default_model = str(model_cfg.get("default") or model_cfg.get("name") or "").strip()
+            provider = str(model_cfg.get("provider") or "").strip()
+            base_url = str(model_cfg.get("base_url") or "").strip().rstrip("/")
+        elif isinstance(model_cfg, str):
+            default_model = model_cfg.strip()
+            provider = ""
+            base_url = ""
+        else:
+            default_model = ""
+            provider = ""
+            base_url = ""
+        return default_model, provider, base_url
+    except Exception:
+        return "", "", ""
+
+
 def _secure_dir(path: Path):
     """Set directory to owner-only access (0700). No-op on Windows."""
     try:
@@ -427,6 +456,26 @@ def create_job(
     normalized_base_url = normalized_base_url or None
     normalized_script = str(script).strip() if isinstance(script, str) else None
     normalized_script = normalized_script or None
+
+    current_model, current_provider, current_base_url = _read_current_model_defaults()
+    if normalized_provider is None:
+        normalized_provider = current_provider or None
+    if normalized_model is None:
+        if normalized_provider and normalized_provider == current_provider and current_model:
+            normalized_model = current_model
+        else:
+            try:
+                from hermes_cli.models import get_default_model_for_provider
+
+                provider_default = get_default_model_for_provider(normalized_provider or "")
+            except Exception:
+                provider_default = ""
+            normalized_model = provider_default or (current_model if not normalized_provider else None)
+    if normalized_base_url is None:
+        if normalized_provider and normalized_provider == current_provider:
+            normalized_base_url = current_base_url or None
+        elif not normalized_provider:
+            normalized_base_url = current_base_url or None
 
     label_source = (prompt or (normalized_skills[0] if normalized_skills else None)) or "cron job"
     job = {

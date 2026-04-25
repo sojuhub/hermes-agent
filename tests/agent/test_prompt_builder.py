@@ -489,6 +489,12 @@ class TestBuildContextFilesPrompt:
         assert "Ruff for linting" in result
         assert "Project Context" in result
 
+    def test_adds_state_integrity_hint_for_brain_vault_context(self, tmp_path):
+        (tmp_path / "AGENTS.md").write_text("This repo works with the brain-vault wiki and open_loops.")
+        result = build_context_files_prompt(cwd=str(tmp_path))
+        assert "State / wiki hint" in result
+        assert "state-integrity-loop" in result
+
     def test_loads_cursorrules(self, tmp_path):
         (tmp_path / ".cursorrules").write_text("Always use type hints.")
         result = build_context_files_prompt(cwd=str(tmp_path))
@@ -923,6 +929,20 @@ class TestBuildSkillsSystemPromptConditional:
             available_toolsets=set(),
         )
         assert "notes" in result
+
+    def test_routing_hints_surface_in_prompt(self, monkeypatch, tmp_path):
+        monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+        skill_dir = tmp_path / "skills" / "workflow" / "docs-skill"
+        skill_dir.mkdir(parents=True)
+        (skill_dir / "SKILL.md").write_text(
+            "---\nname: docs-skill\ndescription: Docs workflow\nmetadata:\n  hermes:\n    triggers: [when user asks for docs]\n    related_skills: [notes-skill]\n---\n"
+        )
+        result = build_skills_system_prompt(
+            available_tools=set(),
+            available_toolsets=set(),
+        )
+        assert "when user asks for docs" in result
+        assert "notes-skill" in result
 
     def test_no_args_shows_all_skills(self, monkeypatch, tmp_path):
         """Backward compat: calling with no args shows everything."""

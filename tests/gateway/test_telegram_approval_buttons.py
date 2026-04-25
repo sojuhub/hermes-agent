@@ -8,6 +8,17 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+
+@pytest.fixture(autouse=True)
+def _clear_auth_env(monkeypatch):
+    for key in (
+        "TELEGRAM_ALLOWED_USERS",
+        "TELEGRAM_ALLOW_ALL_USERS",
+        "GATEWAY_ALLOWED_USERS",
+        "GATEWAY_ALLOW_ALL_USERS",
+    ):
+        monkeypatch.delenv(key, raising=False)
+
 # ---------------------------------------------------------------------------
 # Ensure the repo root is importable
 # ---------------------------------------------------------------------------
@@ -289,3 +300,106 @@ class TestTelegramApprovalCallback:
 
         # Should NOT have triggered approval resolution
         mock_resolve.assert_not_called()
+
+
+class TestTelegramClarify:
+    @pytest.mark.asyncio
+    async def test_send_clarify_prompt_with_choices(self):
+        adapter = _make_adapter()
+        mock_msg = MagicMock()
+        mock_msg.message_id = 77
+        adapter._bot.send_message = AsyncMock(return_value=mock_msg)
+
+        result = await adapter.send_clarify_prompt(
+            chat_id="12345",
+            question="뭐로 할까?",
+            choices=["A", "B"],
+            response_queue=MagicMock(),
+        )
+
+        assert result.success is True
+        kwargs = adapter._bot.send_message.call_args[1]
+        assert kwargs["chat_id"] == 12345
+        assert kwargs["reply_markup"] is not None
+        assert len(adapter._clarify_state) == 1
+        clarify_id, state = next(iter(adapter._clarify_state.items()))
+        assert clarify_id >= 1
+        assert state["awaiting_text"] is False
+        assert state["choices"] == ["A", "B"]
+
+    @pytest.mark.asyncio
+    async def test_send_clarify_prompt_without_choices_uses_text_mode(self):
+        adapter = _make_adapter()
+        mock_msg = MagicMock()
+        mock_msg.message_id = 78
+        adapter._bot.send_message = AsyncMock(return_value=mock_msg)
+
+        result = await adapter.send_clarify_prompt(
+            chat_id="12345",
+            question="자유롭게 답해줘",
+            choices=[],
+            response_queue=MagicMock(),
+        )
+
+        assert result.success is True
+        kwargs = adapter._bot.send_message.call_args[1]
+        assert "답장을 바로 보내줘" in kwargs["text"]
+        clarify_id, state = next(iter(adapter._clarify_state.items()))
+        assert clarify_id >= 1
+        assert state["awaiting_text"] is True
+        assert state["mode"] == "text"
+
+    @pytest.mark.asyncio
+    async def test_clarify_other_button_switches_to_text_mode(self):
+        adapter = _make_adapter()
+        q = MagicMock()
+        adapter._clarify_state[5] = {
+            "choices": ["A", "B"],
+            "response_queue": q,
+            "question": "뭐로 할까?",
+            "awaiting_text": False,
+        }
+
+        query = AsyncMock()
+        query.data = "cq:5:2"
+        query.message = MagicMock()
+        query.message.chat_id = 12345
+        query.answer = AsyncMock()
+        query.edit_message_text = AsyncMock()
+
+        update = MagicMock()
+        update.callback_query = query
+
+        await adapter._handle_callback_query(update, MagicMock())
+
+        assert adapter._clarify_state[5]["awaiting_text"] is True
+        q.put_nowait.assert_not_called()
+        query.edit_message_text.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_text_message_resolves_pending_clarify(self):
+        import queue
+
+        adapter = _make_adapter()
+        adapter._bot.edit_message_text = AsyncMock()
+        response_queue = queue.Queue(maxsize=1)
+        adapter._clarify_state[9] = {
+            "chat_id": "12345",
+            "thread_id": None,
+            "message_id": 88,
+            "response_queue": response_queue,
+            "awaiting_text": True,
+        }
+
+        message = MagicMock()
+        message.text = "직접 입력 답변"
+        message.chat_id = 12345
+        message.message_thread_id = None
+        update = MagicMock()
+        update.message = message
+
+        await adapter._handle_text_message(update, MagicMock())
+
+        assert response_queue.get_nowait() == "직접 입력 답변"
+        assert 9 not in adapter._clarify_state
+        adapter._bot.edit_message_text.assert_called_once()

@@ -69,7 +69,8 @@ class TestFormatForInjection:
         assert "[>]" in text
         assert "Next" in text
         assert "Working" in text
-        assert "context compression" in text.lower()
+        assert "압축 이후에도 보존된 활성 작업 목록" in text
+        assert "대기" in text or "진행 중" in text
 
 
 class TestMergeMode:
@@ -86,6 +87,14 @@ class TestMergeMode:
         assert len(items) == 1
         assert items[0]["status"] == "completed"
         assert items[0]["content"] == "Original"
+
+    def test_accepts_korean_status_labels_and_normalizes_them(self):
+        store = TodoStore()
+        items = store.write([
+            {"id": "1", "content": "작업", "status": "진행 중"},
+        ])
+        assert items[0]["status"] == "in_progress"
+        assert store.format_for_injection().find("진행 중") != -1
 
     def test_merge_appends_new(self):
         store = TodoStore()
@@ -105,6 +114,8 @@ class TestTodoToolFunction:
         result = json.loads(todo_tool(store=store))
         assert result["summary"]["total"] == 1
         assert result["summary"]["pending"] == 1
+        assert result["todos"][0]["status_ko"] == "대기"
+        assert result["summary_ko"]["pending"] == "대기 1개"
 
     def test_write_mode(self):
         store = TodoStore()

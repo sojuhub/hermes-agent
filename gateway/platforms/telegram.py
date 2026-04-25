@@ -162,6 +162,8 @@ class TelegramAdapter(BasePlatformAdapter):
         self._model_picker_state: Dict[str, dict] = {}
         # Approval button state: message_id → session_key
         self._approval_state: Dict[int, str] = {}
+        # Clarify state: clarify_id → queued response + routing state
+        self._clarify_state: Dict[int, dict] = {}
 
     def _fallback_ips(self) -> list[str]:
         """Return validated fallback IPs from config (populated by _apply_env_overrides)."""
@@ -1052,6 +1054,101 @@ class TelegramAdapter(BasePlatformAdapter):
             logger.warning("[%s] send_update_prompt failed: %s", self.name, e)
             return SendResult(success=False, error=str(e))
 
+    async def send_pattern_prompt(self, chat_id: str, metadata: Optional[Dict[str, Any]] = None) -> SendResult:
+        """Send the /pattern rhythm-tracking panel with inline buttons."""
+        if not self._bot:
+            return SendResult(success=False, error="Not connected")
+        try:
+            from gateway.patterns import (
+                PATTERN_BUTTON_ORDER,
+                pattern_button_label,
+                pattern_callback_data,
+                pattern_prompt_text,
+            )
+
+            buttons = [
+                InlineKeyboardButton(pattern_button_label(action), callback_data=pattern_callback_data(action))
+                for action in PATTERN_BUTTON_ORDER
+            ]
+            rows = [buttons[i : i + 2] for i in range(0, len(buttons), 2)]
+            rows.append([InlineKeyboardButton("✗ Cancel", callback_data="pt:cancel")])
+            keyboard = InlineKeyboardMarkup(rows)
+
+            kwargs: Dict[str, Any] = {
+                "chat_id": int(chat_id),
+                "text": pattern_prompt_text(),
+                "parse_mode": ParseMode.MARKDOWN,
+                "reply_markup": keyboard,
+            }
+            thread_id = metadata.get("thread_id") if metadata else None
+            if thread_id:
+                kwargs["message_thread_id"] = int(thread_id)
+
+            msg = await self._bot.send_message(**kwargs)
+            return SendResult(success=True, message_id=str(msg.message_id))
+        except Exception as e:
+            logger.warning("[%s] send_pattern_prompt failed: %s", self.name, e)
+            return SendResult(success=False, error=str(e))
+
+    async def send_clarify_prompt(
+        self,
+        chat_id: str,
+        question: str,
+        choices: List[str],
+        response_queue: Any,
+        session_key: str = "",
+        metadata: Optional[Dict[str, Any]] = None,
+    ) -> SendResult:
+        """Send a clarify prompt using Telegram buttons when possible, with free-text fallback."""
+        try:
+            import itertools
+
+            normalized = [str(c).strip() for c in (choices or []) if str(c).strip()]
+            if not hasattr(self, "_clarify_counter"):
+                self._clarify_counter = itertools.count(1)
+            clarify_id = next(self._clarify_counter)
+
+            thread_id = metadata.get("thread_id") if metadata else None
+            state = {
+                "response_queue": response_queue,
+                "choices": normalized[:4],
+                "session_key": session_key,
+                "chat_id": str(chat_id),
+                "thread_id": int(thread_id) if thread_id else None,
+                "question": question,
+                "mode": "choices" if normalized else "text",
+                "awaiting_text": not bool(normalized),
+            }
+
+            text = f"❓ {question}"
+            kwargs = {
+                "chat_id": int(chat_id),
+                "text": text,
+            }
+            if thread_id:
+                kwargs["message_thread_id"] = int(thread_id)
+
+            if normalized:
+                rows = []
+                buttons = []
+                for idx, choice in enumerate(normalized[:4]):
+                    label = choice if len(choice) <= 40 else (choice[:37] + "...")
+                    buttons.append(InlineKeyboardButton(label, callback_data=f"cq:{clarify_id}:{idx}"))
+                for i in range(0, len(buttons), 2):
+                    rows.append(buttons[i : i + 2])
+                rows.append([InlineKeyboardButton("기타(직접입력)", callback_data=f"cq:{clarify_id}:{len(normalized[:4])}")])
+                kwargs["reply_markup"] = InlineKeyboardMarkup(rows)
+            else:
+                kwargs["text"] = f"❓ {question}\n\n답장을 바로 보내줘."
+
+            msg = await self._bot.send_message(**kwargs)
+            state["message_id"] = getattr(msg, "message_id", None)
+            self._clarify_state[clarify_id] = state
+            return SendResult(success=True, message_id=str(msg.message_id))
+        except Exception as e:
+            logger.warning("[%s] send_clarify_prompt failed: %s", self.name, e)
+            return SendResult(success=False, error=str(e))
+
     async def send_exec_approval(
         self, chat_id: str, command: str, session_key: str,
         description: str = "dangerous command",
@@ -1427,6 +1524,58 @@ class TelegramAdapter(BasePlatformAdapter):
                 await self._handle_model_picker_callback(query, data, chat_id)
             return
 
+        # --- Pattern tracking callbacks (pt:action) ---
+        if data.startswith("pt:"):
+            action = data.split(":", 1)[1]
+            if action == "cancel":
+                await query.answer(text="취소됨")
+                try:
+                    await query.edit_message_text(
+                        text="✗ 패턴 기록을 취소했음",
+                        parse_mode=ParseMode.MARKDOWN,
+                        reply_markup=None,
+                    )
+                except Exception:
+                    pass
+                return
+
+            try:
+                from gateway.patterns import PATTERN_ACTIONS, record_pattern_event
+            except Exception as exc:
+                await query.answer(text="패턴 기능을 불러오지 못했음")
+                logger.error("Failed to import pattern helpers: %s", exc)
+                return
+
+            if action not in PATTERN_ACTIONS:
+                await query.answer(text="Invalid pattern action.")
+                return
+
+            label = PATTERN_ACTIONS[action]["label"]
+            chat_id = str(getattr(query.message, "chat_id", "")) if query.message else ""
+            thread_id = getattr(query.message, "message_thread_id", None) if query.message else None
+            user = getattr(query.from_user, "first_name", None)
+            user_id = getattr(query.from_user, "id", None)
+            entry = record_pattern_event(
+                action=action,
+                chat_id=chat_id,
+                user_id=str(user_id) if user_id is not None else None,
+                user_name=user,
+                thread_id=str(thread_id) if thread_id is not None else None,
+                message_id=str(getattr(query.message, "message_id", "")) if query.message else None,
+                platform="telegram",
+            )
+
+            await query.answer(text=f"{label} 기록됨")
+            try:
+                await query.edit_message_text(
+                    text=f"✅ {label} 기록됨\n{entry['ts']}",
+                    parse_mode=ParseMode.MARKDOWN,
+                    reply_markup=None,
+                )
+            except Exception:
+                pass
+            return
+
         # --- Exec approval callbacks (ea:choice:id) ---
         if data.startswith("ea:"):
             parts = data.split(":", 2)
@@ -1484,6 +1633,74 @@ class TelegramAdapter(BasePlatformAdapter):
                     )
                 except Exception as exc:
                     logger.error("Failed to resolve gateway approval from Telegram button: %s", exc)
+            return
+
+        # --- Generic clarify callbacks (cq:clarify_id:choice_idx) ---
+        if data.startswith("cq:"):
+            parts = data.split(":", 2)
+            if len(parts) != 3:
+                await query.answer(text="Invalid selection.")
+                return
+            try:
+                clarify_id = int(parts[1])
+                choice_idx = int(parts[2])
+            except (ValueError, IndexError):
+                await query.answer(text="Invalid selection.")
+                return
+
+            state = self._clarify_state.get(clarify_id)
+            if not state:
+                await query.answer(text="This question has expired.")
+                return
+
+            choices = state.get("choices") or []
+            if choice_idx == len(choices):
+                state["awaiting_text"] = True
+                await query.answer(text="직접 입력으로 답해줘")
+                try:
+                    await query.edit_message_text(
+                        text=f"❓ {state.get('question', '질문')}\n\n직접 답장을 보내줘.",
+                        reply_markup=None,
+                    )
+                except Exception:
+                    pass
+                return
+
+            if choice_idx < 0 or choice_idx >= len(choices):
+                await query.answer(text="Invalid choice.")
+                return
+
+            self._clarify_state.pop(clarify_id, None)
+            selected = choices[choice_idx]
+            response_queue = state.get("response_queue")
+            if response_queue is not None:
+                try:
+                    response_queue.put_nowait(selected)
+                except Exception:
+                    pass
+
+            await query.answer(text=f"Selected: {selected}")
+            try:
+                await query.edit_message_text(
+                    text=f"❓ 답변 선택됨: {selected}",
+                    reply_markup=None,
+                )
+            except Exception:
+                pass
+            return
+
+        # --- Stateless test callbacks (tq:label) ---
+        if data.startswith("tq:"):
+            selected = data.split(":", 1)[1] or "unknown"
+            await query.answer(text=f"Selected: {selected}")
+            try:
+                await query.edit_message_text(
+                    text=f"🧪 Test button clicked: *{selected}*",
+                    parse_mode=ParseMode.MARKDOWN,
+                    reply_markup=None,
+                )
+            except Exception:
+                pass
             return
 
         # --- Update prompt callbacks ---
@@ -2153,6 +2370,49 @@ class TelegramAdapter(BasePlatformAdapter):
             return True
         return self._message_matches_mention_patterns(message)
 
+    def _find_pending_text_clarify(self, message: Message) -> Optional[tuple[int, dict]]:
+        chat_id = str(getattr(message, "chat_id", ""))
+        thread_id = getattr(message, "message_thread_id", None)
+        for clarify_id, state in self._clarify_state.items():
+            if str(state.get("chat_id", "")) != chat_id:
+                continue
+            if state.get("thread_id") != thread_id:
+                continue
+            if not state.get("awaiting_text"):
+                continue
+            return clarify_id, state
+        return None
+
+    async def _handle_pending_text_clarify(self, message: Message) -> bool:
+        pending = self._find_pending_text_clarify(message)
+        if not pending:
+            return False
+
+        clarify_id, state = pending
+        response_queue = state.get("response_queue")
+        answer_text = (getattr(message, "text", "") or "").strip()
+        if response_queue is not None:
+            try:
+                response_queue.put_nowait(answer_text)
+            except Exception:
+                pass
+
+        self._clarify_state.pop(clarify_id, None)
+
+        message_id = state.get("message_id")
+        chat_id = state.get("chat_id")
+        if self._bot and message_id and chat_id:
+            try:
+                await self._bot.edit_message_text(
+                    chat_id=int(chat_id),
+                    message_id=int(message_id),
+                    text=f"❓ 답변 받음: {answer_text}",
+                    reply_markup=None,
+                )
+            except Exception:
+                pass
+        return True
+
     async def _handle_text_message(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         """Handle incoming text messages.
 
@@ -2161,6 +2421,8 @@ class TelegramAdapter(BasePlatformAdapter):
         them into a single MessageEvent before dispatching.
         """
         if not update.message or not update.message.text:
+            return
+        if await self._handle_pending_text_clarify(update.message):
             return
         if not self._should_process_message(update.message):
             return

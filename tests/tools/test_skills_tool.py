@@ -342,6 +342,20 @@ class TestSkillView:
         assert result["linked_files"] is not None
         assert "references" in result["linked_files"]
 
+    def test_view_triggers_from_metadata(self, tmp_path):
+        with patch("tools.skills_tool.SKILLS_DIR", tmp_path):
+            _make_skill(
+                tmp_path,
+                "triggered",
+                frontmatter_extra=(
+                    "metadata:\n  hermes:\n    triggers: [when user asks for docs, recurring workflow]\n"
+                ),
+            )
+            raw = skill_view("triggered")
+        result = json.loads(raw)
+        assert "when user asks for docs" in result["triggers"]
+        assert "recurring workflow" in result["triggers"]
+
     def test_view_tags_from_metadata(self, tmp_path):
         with patch("tools.skills_tool.SKILLS_DIR", tmp_path):
             _make_skill(

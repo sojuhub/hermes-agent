@@ -18,6 +18,7 @@ from typing import Optional
 from agent.skill_utils import (
     extract_skill_conditions,
     extract_skill_description,
+    extract_skill_routing_hints,
     get_all_skills_dirs,
     get_disabled_skill_names,
     iter_skill_index_files,
@@ -426,7 +427,7 @@ CONTEXT_TRUNCATE_TAIL_RATIO = 0.2
 _SKILLS_PROMPT_CACHE_MAX = 8
 _SKILLS_PROMPT_CACHE: OrderedDict[tuple, str] = OrderedDict()
 _SKILLS_PROMPT_CACHE_LOCK = threading.Lock()
-_SKILLS_SNAPSHOT_VERSION = 1
+_SKILLS_SNAPSHOT_VERSION = 2
 
 
 def _skills_prompt_snapshot_path() -> Path:
@@ -514,6 +515,8 @@ def _build_snapshot_entry(
     if isinstance(platforms, str):
         platforms = [platforms]
 
+    routing = extract_skill_routing_hints(frontmatter)
+
     return {
         "skill_name": skill_name,
         "category": category,
@@ -521,6 +524,7 @@ def _build_snapshot_entry(
         "description": description,
         "platforms": [str(p).strip() for p in platforms if str(p).strip()],
         "conditions": extract_skill_conditions(frontmatter),
+        "routing": routing,
     }
 
 
@@ -632,6 +636,22 @@ def build_skills_system_prompt(
     skills_by_category: dict[str, list[tuple[str, str]]] = {}
     category_descriptions: dict[str, str] = {}
 
+    def _append_routing_hints(description: str, routing: dict | None) -> str:
+        """Add compact trigger/connection hints to a skill description."""
+        if not routing:
+            return description
+        parts: list[str] = []
+        triggers = [str(t).strip() for t in (routing.get("triggers") or []) if str(t).strip()]
+        related = [str(s).strip() for s in (routing.get("related_skills") or []) if str(s).strip()]
+        if triggers:
+            parts.append("triggers: " + ", ".join(triggers[:3]))
+        if related:
+            parts.append("related: " + ", ".join(related[:3]))
+        if not parts:
+            return description
+        suffix = "; ".join(parts)
+        return f"{description} [{suffix}]" if description else f"[{suffix}]"
+
     if snapshot is not None:
         # Fast path: use pre-parsed metadata from disk
         for entry in snapshot.get("skills", []):
@@ -652,7 +672,7 @@ def build_skills_system_prompt(
             ):
                 continue
             skills_by_category.setdefault(category, []).append(
-                (skill_name, entry.get("description", ""))
+                (skill_name, _append_routing_hints(entry.get("description", ""), entry.get("routing") or {}))
             )
         category_descriptions = {
             str(k): str(v)
@@ -677,7 +697,7 @@ def build_skills_system_prompt(
             ):
                 continue
             skills_by_category.setdefault(entry["category"], []).append(
-                (skill_name, entry["description"])
+                (skill_name, _append_routing_hints(entry["description"], entry.get("routing") or {}))
             )
 
         # Read category-level DESCRIPTION.md files
@@ -732,7 +752,7 @@ def build_skills_system_prompt(
                     continue
                 seen_skill_names.add(skill_name)
                 skills_by_category.setdefault(entry["category"], []).append(
-                    (skill_name, entry["description"])
+                    (skill_name, _append_routing_hints(entry["description"], entry.get("routing") or {}))
                 )
             except Exception as e:
                 logger.debug("Error reading external skill %s: %s", skill_file, e)
@@ -1040,4 +1060,15 @@ def build_context_files_prompt(cwd: Optional[str] = None, skip_soul: bool = Fals
 
     if not sections:
         return ""
+
+    lower_sections = "\n".join(sections).lower()
+    if any(token in lower_sections for token in ("brain-vault", "second brain", "wiki", "open_loops")):
+        sections.append(
+            "## State / wiki hint\n"
+            "If the loaded context is a brain-vault or project wiki, treat canonical "
+            "state as the source of truth first: reconcile current state, then apply "
+            "state-integrity-loop and wiki-auto-evolution behavior before asking "
+            "stale questions or re-creating already-settled loops."
+        )
+
     return "# Project Context\n\nThe following project context files have been loaded and should be followed:\n\n" + "\n".join(sections)

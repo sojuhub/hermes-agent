@@ -18,6 +18,7 @@ from hermes_cli.models import provider_label
 from hermes_cli.nous_subscription import get_nous_subscription_features
 from hermes_cli.runtime_provider import resolve_requested_provider
 from hermes_constants import OPENROUTER_MODELS_URL
+from state_labels import bool_label_ko, config_status_label_ko, gateway_state_label_ko, platform_state_label_ko
 from tools.tool_backend_helpers import managed_nous_tools_enabled
 
 def check_mark(ok: bool) -> str:
@@ -165,13 +166,13 @@ def show_status(args):
     nous_logged_in = bool(nous_status.get("logged_in"))
     print(
         f"  {'Nous Portal':<12}  {check_mark(nous_logged_in)} "
-        f"{'logged in' if nous_logged_in else 'not logged in (run: hermes model)'}"
+        f"{'로그인됨' if nous_logged_in else '로그인 안 됨 (hermes model 실행)'}"
     )
     if nous_logged_in:
         portal_url = nous_status.get("portal_base_url") or "(unknown)"
         access_exp = _format_iso_timestamp(nous_status.get("access_expires_at"))
         key_exp = _format_iso_timestamp(nous_status.get("agent_key_expires_at"))
-        refresh_label = "yes" if nous_status.get("has_refresh_token") else "no"
+        refresh_label = bool_label_ko(nous_status.get("has_refresh_token"))
         print(f"    Portal URL: {portal_url}")
         print(f"    Access exp: {access_exp}")
         print(f"    Key exp:    {key_exp}")
@@ -180,7 +181,7 @@ def show_status(args):
     codex_logged_in = bool(codex_status.get("logged_in"))
     print(
         f"  {'OpenAI Codex':<12}  {check_mark(codex_logged_in)} "
-        f"{'logged in' if codex_logged_in else 'not logged in (run: hermes model)'}"
+        f"{'로그인됨' if codex_logged_in else '로그인 안 됨 (hermes model 실행)'}"
     )
     codex_auth_file = codex_status.get("auth_store")
     if codex_auth_file:
@@ -194,7 +195,7 @@ def show_status(args):
     qwen_logged_in = bool(qwen_status.get("logged_in"))
     print(
         f"  {'Qwen OAuth':<12}  {check_mark(qwen_logged_in)} "
-        f"{'logged in' if qwen_logged_in else 'not logged in (run: qwen auth qwen-oauth)'}"
+        f"{'로그인됨' if qwen_logged_in else '로그인 안 됨 (qwen auth qwen-oauth 실행)'}"
     )
     qwen_auth_file = qwen_status.get("auth_file")
     if qwen_auth_file:
@@ -316,10 +317,10 @@ def show_status(args):
         if home_var:
             home_channel = os.getenv(home_var, "")
         
-        status = "configured" if has_token else "not configured"
+        status = config_status_label_ko(has_token)
         if home_channel:
             status += f" (home: {home_channel})"
-        
+
         print(f"  {name:<12}  {check_mark(has_token)} {status}")
     
     # =========================================================================
@@ -328,6 +329,28 @@ def show_status(args):
     print()
     print(color("◆ Gateway Service", Colors.CYAN, Colors.BOLD))
     
+    try:
+        from gateway.status import read_runtime_status
+        runtime_status = read_runtime_status() or {}
+    except Exception:
+        runtime_status = {}
+
+    runtime_state = runtime_status.get("gateway_state")
+    if runtime_state:
+        runtime_state_label = runtime_status.get("gateway_state_ko") or gateway_state_label_ko(runtime_state)
+        print(f"  Runtime:      {check_mark(True)} {runtime_state_label}")
+        runtime_platforms = runtime_status.get("platforms") or {}
+        if isinstance(runtime_platforms, dict):
+            for platform_name, payload in runtime_platforms.items():
+                if not isinstance(payload, dict):
+                    continue
+                platform_state = payload.get("state")
+                if not platform_state:
+                    continue
+                platform_state_label = payload.get("state_ko") or platform_state_label_ko(platform_state)
+                print(f"  {platform_name:<12}  {check_mark(True)} {platform_state_label}")
+
+    
     if _is_termux():
         try:
             from hermes_cli.gateway import find_gateway_pids
@@ -335,8 +358,8 @@ def show_status(args):
         except Exception:
             gateway_pids = []
         is_running = bool(gateway_pids)
-        print(f"  Status:       {check_mark(is_running)} {'running' if is_running else 'stopped'}")
-        print("  Manager:      Termux / manual process")
+        print(f"  Status:       {check_mark(is_running)} {'실행 중' if is_running else '중지됨'}")
+        print("  Manager:      Termux / 수동 실행")
         if gateway_pids:
             rendered = ", ".join(str(pid) for pid in gateway_pids[:3])
             if len(gateway_pids) > 3:
@@ -356,7 +379,7 @@ def show_status(args):
                 is_active = len(gateway_pids) > 0
             except Exception:
                 is_active = False
-            print(f"  Status:       {check_mark(is_active)} {'running' if is_active else 'stopped'}")
+            print(f"  Status:       {check_mark(is_active)} {'실행 중' if is_active else '중지됨'}")
             print("  Manager:      docker (foreground)")
         else:
             try:
@@ -374,7 +397,7 @@ def show_status(args):
                 is_active = result.stdout.strip() == "active"
             except (FileNotFoundError, subprocess.TimeoutExpired):
                 is_active = False
-            print(f"  Status:       {check_mark(is_active)} {'running' if is_active else 'stopped'}")
+            print(f"  Status:       {check_mark(is_active)} {'실행 중' if is_active else '중지됨'}")
             print("  Manager:      systemd (user)")
         
     elif sys.platform == 'darwin':
@@ -389,7 +412,7 @@ def show_status(args):
             is_loaded = result.returncode == 0
         except subprocess.TimeoutExpired:
             is_loaded = False
-        print(f"  Status:       {check_mark(is_loaded)} {'loaded' if is_loaded else 'not loaded'}")
+        print(f"  Status:       {check_mark(is_loaded)} {'로딩됨' if is_loaded else '로딩 안 됨'}")
         print("  Manager:      launchd")
     else:
         print(f"  Status:       {color('N/A', Colors.DIM)}")

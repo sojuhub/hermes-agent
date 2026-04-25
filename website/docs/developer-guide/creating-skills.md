@@ -57,6 +57,7 @@ metadata:
   hermes:
     tags: [Category, Subcategory, Keywords]
     related_skills: [other-skill-name]
+    triggers: ["when user asks for X", "when task involves Y"]
     requires_toolsets: [web]            # Optional — only show when these toolsets are active
     requires_tools: [web_search]        # Optional — only show when these tools are available
     fallback_for_toolsets: [browser]    # Optional — hide when these toolsets are active
@@ -72,6 +73,7 @@ required_environment_variables:          # Optional — env vars the skill needs
     help: "Get one at https://example.com"
     required_for: "API access"
 ---
+```
 
 # Skill Title
 
@@ -79,6 +81,15 @@ Brief intro.
 
 ## When to Use
 Trigger conditions — when should the agent load this skill?
+- What user intent or task shape matches this skill?
+- What is the fallback or sibling skill if this one is only partially relevant?
+- What signals tell the agent not to use this skill?
+
+## Connection Map
+List the skills this one usually hands off to or receives from.
+- related_skills: other workflows that often pair with this one
+- fallback skills: cheaper or simpler alternatives when a primary tool is unavailable
+- prerequisite skills: skills that should usually be loaded first
 
 ## Quick Reference
 Table of common commands or API calls.

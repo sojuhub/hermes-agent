@@ -1541,7 +1541,18 @@ def resolve_codex_runtime_credentials(
                 should_refresh = _codex_access_token_is_expiring(access_token, refresh_skew_seconds)
 
             if should_refresh:
-                tokens = _refresh_codex_auth_tokens(tokens, refresh_timeout_seconds)
+                try:
+                    tokens = _refresh_codex_auth_tokens(tokens, refresh_timeout_seconds)
+                except AuthError as exc:
+                    cli_tokens = _import_codex_cli_tokens()
+                    if not cli_tokens:
+                        raise
+                    logger.warning(
+                        "Codex refresh failed (%s); recovering from ~/.codex/auth.json",
+                        exc,
+                    )
+                    _save_codex_tokens(cli_tokens)
+                    tokens = cli_tokens
                 access_token = str(tokens.get("access_token", "") or "").strip()
 
     base_url = (

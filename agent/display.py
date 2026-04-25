@@ -208,15 +208,15 @@ def build_tool_preview(tool_name: str, args: dict, max_len: int | None = None) -
         todos_arg = args.get("todos")
         merge = args.get("merge", False)
         if todos_arg is None:
-            return "reading task list"
+            return "작업 목록 읽는 중"
         elif merge:
-            return f"updating {len(todos_arg)} task(s)"
+            return f"작업 {len(todos_arg)}개 업데이트 중"
         else:
-            return f"planning {len(todos_arg)} task(s)"
+            return f"작업 {len(todos_arg)}개 정리 중"
 
     if tool_name == "session_search":
         query = _oneline(args.get("query", ""))
-        return f"recall: \"{query[:25]}{'...' if len(query) > 25 else ''}\""
+        return f"기억 검색: \"{query[:25]}{'...' if len(query) > 25 else ''}\""
 
     if tool_name == "memory":
         action = args.get("action", "")

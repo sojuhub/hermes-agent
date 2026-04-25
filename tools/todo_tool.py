@@ -17,6 +17,8 @@ Design:
 import json
 from typing import Dict, Any, List, Optional
 
+from state_labels import normalize_todo_status, todo_status_label_ko
+
 
 # Valid status values for todo items
 VALID_STATUSES = {"pending", "in_progress", "completed", "cancelled"}
@@ -60,7 +62,7 @@ class TodoStore:
                     if "content" in t and t["content"]:
                         existing[item_id]["content"] = str(t["content"]).strip()
                     if "status" in t and t["status"]:
-                        status = str(t["status"]).strip().lower()
+                        status = normalize_todo_status(t["status"])
                         if status in VALID_STATUSES:
                             existing[item_id]["status"] = status
                 else:
@@ -114,10 +116,11 @@ class TodoStore:
         if not active_items:
             return None
 
-        lines = ["[Your active task list was preserved across context compression]"]
+        lines = ["[압축 이후에도 보존된 활성 작업 목록]"]
         for item in active_items:
             marker = markers.get(item["status"], "[?]")
-            lines.append(f"- {marker} {item['id']}. {item['content']} ({item['status']})")
+            status_ko = todo_status_label_ko(item["status"])
+            lines.append(f"- {marker} {item['id']}. {item['content']} ({status_ko})")
 
         return "\n".join(lines)
 
@@ -137,7 +140,7 @@ class TodoStore:
         if not content:
             content = "(no description)"
 
-        status = str(item.get("status", "pending")).strip().lower()
+        status = normalize_todo_status(item.get("status", "pending"))
         if status not in VALID_STATUSES:
             status = "pending"
 
@@ -183,14 +186,26 @@ def todo_tool(
     completed = sum(1 for i in items if i["status"] == "completed")
     cancelled = sum(1 for i in items if i["status"] == "cancelled")
 
+    display_items = [
+        {**item, "status_ko": todo_status_label_ko(item["status"])}
+        for item in items
+    ]
+
     return json.dumps({
-        "todos": items,
+        "todos": display_items,
         "summary": {
             "total": len(items),
             "pending": pending,
             "in_progress": in_progress,
             "completed": completed,
             "cancelled": cancelled,
+        },
+        "summary_ko": {
+            "total": f"전체 {len(items)}개",
+            "pending": f"대기 {pending}개",
+            "in_progress": f"진행 중 {in_progress}개",
+            "completed": f"완료 {completed}개",
+            "cancelled": f"취소 {cancelled}개",
         },
     }, ensure_ascii=False)
 
@@ -221,7 +236,9 @@ TODO_SCHEMA = {
         "List order is priority. Only ONE item in_progress at a time.\n"
         "Mark items completed immediately when done. If something fails, "
         "cancel it and add a revised item.\n\n"
-        "Always returns the full current list."
+        "Always returns the full current list.\n"
+        "Injected snapshots and display strings use Korean state labels, "
+        "but canonical status values remain the English enum for compatibility."
     ),
     "parameters": {
         "type": "object",

@@ -20,6 +20,19 @@ System Position
 - Do not build a disconnected toy assistant
 - Reuse the current Hermes patterns, storage, naming conventions, and command style where appropriate
 
+Orchestration Model
+- The secretary is the main agent and orchestration layer
+- The finance agent is a submodule that wakes on schedule and on demand
+- Any transaction, payment, transfer, deposit, refund, booking payment, or payment-only open loop can trigger the finance submodule
+- The secretary reads SSOT / open loops first, calls finance when needed, then writes the result back into SSOT
+- Keep booking vs payment vs settlement distinct
+
+Message Cadence
+- Stub day: send when a new pay statement becomes visible in Payroll Guardian
+- Payday day: send when the actual deposit / payday action condition is met
+- Weekly: send one weekly finance summary on the weekly schedule
+- Outside those conditions: stay silent unless another money event triggers the finance module
+
 Non-Goals
 - No pretty dashboard required for MVP
 - No direct bank execution for MVP
@@ -36,6 +49,7 @@ Operating Policies
 - Quiet during stable periods
 - Strong intervention when risk is detected
 - Actionable commands, not vague suggestions
+- For the 7th/22nd pay cycle, begin the watch window 3 days before the expected payday and re-check daily until the newest statement updates
 
 Source Priority
 1. Paycheque portal skill
@@ -77,15 +91,31 @@ Additional debt rules:
 - When a paycheque arrives, propose debt allocation automatically
 
 Event Model
-1. PAYCHEQUE_EVENT
+1. PAYCHEQUE_STUB_EVENT
 Trigger:
 - new pay statement detected by paycheque skill
+Actions:
+- record the raw stub values
+- preserve payday separately from statement availability
+- update SSOT/open loops
+- return a short capture line the user can read directly
+
+2. PAYCHEQUE_EVENT
+Trigger:
+- actual payday / deposit confirmed
 Actions:
 - record paycheque
 - reserve obligations
 - reserve minimum payments
 - allocate remaining amount according to debt strategy
 - generate suggested transfers and action list
+
+3. WEEKLY_FINANCE_EVENT
+Trigger:
+- weekly summary cadence
+Actions:
+- summarize balances, risks, debt, project funds, and any paycheque state changes
+- note next action only
 
 2. SNAPSHOT_EVENT
 Trigger:

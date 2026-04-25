@@ -77,6 +77,7 @@ from pathlib import Path
 from typing import Dict, Any, List, Optional, Set, Tuple
 
 from tools.registry import registry, tool_error
+from agent.skill_utils import extract_skill_routing_hints
 
 logger = logging.getLogger(__name__)
 
@@ -1169,6 +1170,7 @@ def skill_view(name: str, file_path: str = None, task_id: str = None) -> str:
         related_skills = _parse_tags(
             hermes_meta.get("related_skills") or frontmatter.get("related_skills", "")
         )
+        routing_hints = extract_skill_routing_hints(frontmatter)
 
         # Build linked files structure for clear discovery
         linked_files = {}
@@ -1261,6 +1263,7 @@ def skill_view(name: str, file_path: str = None, task_id: str = None) -> str:
             "description": frontmatter.get("description", ""),
             "tags": tags,
             "related_skills": related_skills,
+            "triggers": routing_hints.get("triggers", []),
             "content": content,
             "path": rel_path,
             "linked_files": linked_files if linked_files else None,

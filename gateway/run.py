@@ -243,6 +243,10 @@ from gateway.config import (
     GatewayConfig,
     load_gateway_config,
 )
+from agent.notification_format import (
+    format_result_first_message,
+    format_result_first_system_message,
+)
 from gateway.session import (
     SessionStore,
     SessionSource,
@@ -483,28 +487,30 @@ def _resolve_hermes_bin() -> Optional[list[str]]:
 
 
 def _format_gateway_process_notification(evt: dict) -> "str | None":
-    """Format a watch pattern event from completion_queue into a [SYSTEM:] message."""
+    """Format a watch-pattern event from completion_queue into a result-first [SYSTEM:] message."""
     evt_type = evt.get("type", "completion")
     _sid = evt.get("session_id", "unknown")
     _cmd = evt.get("command", "unknown")
 
     if evt_type == "watch_disabled":
-        return f"[SYSTEM: {evt.get('message', '')}]"
+        return format_result_first_system_message(evt.get("message", ""))
 
     if evt_type == "watch_match":
         _pat = evt.get("pattern", "?")
         _out = evt.get("output", "")
         _sup = evt.get("suppressed", 0)
-        text = (
-            f"[SYSTEM: Background process {_sid} matched "
-            f"watch pattern \"{_pat}\".\n"
-            f"Command: {_cmd}\n"
-            f"Matched output:\n{_out}"
-        )
+        footer = None
         if _sup:
-            text += f"\n({_sup} earlier matches were suppressed by rate limit)"
-        text += "]"
-        return text
+            footer = f"suppressed_matches: {_sup}"
+        return format_result_first_system_message(
+            f"Watch pattern matched:\n{_out}" if _out else "Watch pattern matched.",
+            meta_lines=[
+                f"pattern: {_pat}",
+                f"process: {_sid}",
+                f"command: {_cmd}",
+            ],
+            footer=footer,
+        )
 
     return None
 
@@ -3063,6 +3069,9 @@ class GatewayRunner:
         if canonical == "voice":
             return await self._handle_voice_command(event)
 
+        if canonical == "pattern":
+            return await self._handle_pattern_command(event)
+
         if self._draining:
             return f"⏳ Gateway is {self._status_action_gerund()} and is not accepting new work right now."
 
@@ -3482,15 +3491,25 @@ class GatewayRunner:
             session_entry.was_auto_reset = False
             session_entry.auto_reset_reason = None
 
-        # Auto-load skill(s) for topic/channel bindings (Telegram DM Topics,
-        # Discord channel_skill_bindings).  Supports a single name or ordered list.
-        # Only inject on NEW sessions — ongoing conversations already have the
-        # skill content in their conversation history from the first message.
+        # Load conversation history from transcript early so we can avoid
+        # re-injecting skills that are already present in the session.
+        history = self.session_store.load_transcript(session_entry.session_id)
+
+        # Auto-load skill(s) for topic/channel bindings and finance routing.
+        # Supports a single name or ordered list.  We only inject when the
+        # transcript does not already contain the same skill bundle.
         _auto = getattr(event, "auto_skill", None)
-        if _is_new_session and _auto:
-            _skill_names = [_auto] if isinstance(_auto, str) else list(_auto)
-            try:
-                from agent.skill_commands import _load_skill_payload, _build_skill_message
+        try:
+            from agent.skill_commands import _load_skill_payload, _build_skill_message
+            from gateway.finance_routing import (
+                infer_finance_auto_skills,
+                merge_skill_bundles,
+                transcript_has_any_loaded_skill,
+            )
+            _skill_names = [_auto] if isinstance(_auto, str) else list(_auto or [])
+            _finance_skills = infer_finance_auto_skills(event.text)
+            _skill_names = merge_skill_bundles(_skill_names, _finance_skills)
+            if _skill_names and not transcript_has_any_loaded_skill(history, _skill_names):
                 _combined_parts: list[str] = []
                 _loaded_names: list[str] = []
                 for _sname in _skill_names:
@@ -3515,11 +3534,10 @@ class GatewayRunner:
                         "[Gateway] Auto-loaded skill(s) %s for session %s",
                         _loaded_names, session_key,
                     )
-            except Exception as e:
-                logger.warning("[Gateway] Failed to auto-load skill(s) %s: %s", _skill_names, e)
+        except Exception as e:
+            logger.warning("[Gateway] Failed to auto-load skill(s) %s: %s", _auto, e)
 
         # Load conversation history from transcript
-        history = self.session_store.load_transcript(session_entry.session_id)
         
         # -----------------------------------------------------------------
         # Session hygiene: auto-compress pathologically large transcripts
@@ -5123,6 +5141,20 @@ class GatewayRunner:
         # Regular message
         if hasattr(raw, "guild") and raw.guild:
             return raw.guild.id
+        return None
+
+    async def _handle_pattern_command(self, event: MessageEvent) -> Optional[str]:
+        """Handle /pattern and show the rhythm-tracking button panel."""
+        adapter = self.adapters.get(event.source.platform)
+        if not adapter or not hasattr(adapter, "send_pattern_prompt"):
+            return "Pattern tracking is only available on Telegram right now."
+
+        result = await adapter.send_pattern_prompt(
+            event.source.chat_id,
+            metadata={"thread_id": event.source.thread_id} if event.source.thread_id else None,
+        )
+        if not result.success:
+            return f"Failed to open pattern panel: {result.error or 'unknown error'}"
         return None
 
     async def _handle_voice_command(self, event: MessageEvent) -> str:
@@ -7205,14 +7237,27 @@ class GatewayRunner:
                     if len(output) > 3500:
                         output = "…" + output[-3500:]
                     if exit_code == 0:
-                        msg = f"✅ Hermes update finished.\n\n```\n{output}\n```"
+                        msg = format_result_first_message(
+                            f"Hermes update finished.\n{output}",
+                            meta_lines=[f"exit_code: {exit_code}"],
+                        )
                     else:
-                        msg = f"❌ Hermes update failed.\n\n```\n{output}\n```"
+                        msg = format_result_first_message(
+                            f"Hermes update failed.\n{output}",
+                            meta_lines=[f"exit_code: {exit_code}"],
+                        )
                 else:
                     if exit_code == 0:
-                        msg = "✅ Hermes update finished successfully."
+                        msg = format_result_first_message(
+                            "Hermes update finished successfully.",
+                            meta_lines=[f"exit_code: {exit_code}"],
+                        )
                     else:
-                        msg = "❌ Hermes update failed. Check the gateway logs or run `hermes update` manually for details."
+                        msg = format_result_first_message(
+                            "Hermes update failed.",
+                            meta_lines=[f"exit_code: {exit_code}"],
+                            footer="Check the gateway logs or run `hermes update` manually for details.",
+                        )
                 await adapter.send(chat_id, msg)
                 logger.info(
                     "Sent post-update notification to %s:%s (exit=%s)",
@@ -7260,7 +7305,10 @@ class GatewayRunner:
             metadata = {"thread_id": thread_id} if thread_id else None
             await adapter.send(
                 chat_id,
-                "♻ Gateway restarted successfully. Your session continues.",
+                format_result_first_message(
+                    "Gateway restarted successfully. Your session continues.",
+                    meta_lines=["status: restarted"],
+                ),
                 metadata=metadata,
             )
             logger.info(
@@ -7533,6 +7581,7 @@ class GatewayRunner:
             current_output_len = len(session.output_buffer)
             has_new_output = current_output_len > last_output_len
             last_output_len = current_output_len
+            session_command = getattr(session, "command", watcher.get("command", "unknown"))
 
             if session.exited:
                 # --- Agent-triggered completion: inject synthetic message ---
@@ -7541,11 +7590,13 @@ class GatewayRunner:
                 if agent_notify and not _pr_check.is_completion_consumed(session_id):
                     from tools.ansi_strip import strip_ansi
                     _out = strip_ansi(session.output_buffer[-2000:]) if session.output_buffer else ""
-                    synth_text = (
-                        f"[SYSTEM: Background process {session_id} completed "
-                        f"(exit code {session.exit_code}).\n"
-                        f"Command: {session.command}\n"
-                        f"Output:\n{_out}]"
+                    synth_text = format_result_first_system_message(
+                        f"Background process completed.\n{_out}" if _out else "Background process completed.",
+                        meta_lines=[
+                            f"process: {session_id}",
+                            f"exit_code: {session.exit_code}",
+                            f"command: {session_command}",
+                        ],
                     )
                     adapter = None
                     for p, a in self.adapters.items():
@@ -7588,9 +7639,13 @@ class GatewayRunner:
                 )
                 if should_notify:
                     new_output = session.output_buffer[-1000:] if session.output_buffer else ""
-                    message_text = (
-                        f"[Background process {session_id} finished with exit code {session.exit_code}~ "
-                        f"Here's the final output:\n{new_output}]"
+                    message_text = format_result_first_message(
+                        f"Background process finished.\n{new_output}" if new_output else "Background process finished.",
+                        meta_lines=[
+                            f"process: {session_id}",
+                            f"exit_code: {session.exit_code}",
+                            f"command: {session_command}",
+                        ],
                     )
                     adapter = None
                     for p, a in self.adapters.items():
@@ -7609,9 +7664,13 @@ class GatewayRunner:
                 # New output available -- deliver status update (only in "all" mode)
                 # Skip periodic updates for agent_notify watchers (they only care about completion)
                 new_output = session.output_buffer[-500:] if session.output_buffer else ""
-                message_text = (
-                    f"[Background process {session_id} is still running~ "
-                    f"New output:\n{new_output}]"
+                message_text = format_result_first_message(
+                    f"Background process output update.\n{new_output}" if new_output else "Background process output update.",
+                    meta_lines=[
+                        f"process: {session_id}",
+                        "status: running",
+                        f"command: {session_command}",
+                    ],
                 )
                 adapter = None
                 for p, a in self.adapters.items():
@@ -8525,6 +8584,44 @@ class GatewayRunner:
                     logger.debug("background_review_callback error: %s", _e)
 
             agent.background_review_callback = _bg_review_send
+
+            def _clarify_callback_sync(question: str, choices):
+                import queue
+
+                if not _status_adapter:
+                    raise RuntimeError("No platform adapter available for clarify prompt.")
+
+                sender = getattr(_status_adapter, "send_clarify_prompt", None)
+                if sender is None:
+                    raise RuntimeError(
+                        f"Interactive clarify buttons are not implemented for platform '{source.platform}'."
+                    )
+
+                response_queue = queue.Queue(maxsize=1)
+                future = asyncio.run_coroutine_threadsafe(
+                    sender(
+                        chat_id=_status_chat_id,
+                        question=question,
+                        choices=choices or [],
+                        response_queue=response_queue,
+                        session_key=session_key,
+                        metadata=_status_thread_metadata,
+                    ),
+                    _loop_for_step,
+                )
+                send_result = future.result(timeout=30)
+                if not getattr(send_result, "success", False):
+                    raise RuntimeError(
+                        getattr(send_result, "error", "Failed to send clarify prompt.")
+                    )
+
+                timeout_seconds = int(os.getenv("HERMES_GATEWAY_CLARIFY_TIMEOUT", "1800"))
+                try:
+                    return response_queue.get(timeout=timeout_seconds)
+                except queue.Empty as exc:
+                    raise RuntimeError("Clarify prompt timed out waiting for user response.") from exc
+
+            agent.clarify_callback = _clarify_callback_sync
 
             # Store agent reference for interrupt support
             agent_holder[0] = agent

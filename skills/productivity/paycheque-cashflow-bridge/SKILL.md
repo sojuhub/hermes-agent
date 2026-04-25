@@ -14,6 +14,7 @@ metadata:
     triggers:
       - when a new pay statement is detected
       - when the user asks how to allocate paycheck surplus
+      - when a paycheque is expected soon and the watch window is active
 ---
 
 # Paycheque Cashflow Bridge
@@ -21,7 +22,8 @@ metadata:
 Use this skill when a paycheque event should become a concrete allocation plan.
 
 ## Trigger
-- New pay statement detected
+- Actual payday / money landed
+- The payroll window is active and a deposit has been confirmed
 
 ## Actions
 1. Record the paycheque.
@@ -30,6 +32,8 @@ Use this skill when a paycheque event should become a concrete allocation plan.
 4. Protect the BMO liquidity buffer.
 5. Allocate remaining surplus by debt avalanche priority.
 6. Return suggested transfers and today actions.
+7. Preserve payday separately from statement availability.
+8. Turn the amount into an action plan, not just a capture note.
 
 ## Priority order
 1. Amex
@@ -42,8 +46,14 @@ Use this skill when a paycheque event should become a concrete allocation plan.
 - Do not increase high-interest debt.
 - If liquidity is tight, reduce aggressive debt payoff before touching minimum coverage or the buffer.
 - Keep recommendations operational and exact.
+- When the user is inside the 7th/22nd watch window, re-check daily until the stub updates.
+- Keep the stub path separate from the actual payday path:
+  - stub path = capture only
+  - payday path = allocation/action plan
+- If the statement appears early, do not treat it as spendable cash until deposit is confirmed.
 
 ## Pitfalls
 - Do not treat gross pay as spendable cash.
 - Do not ignore recurring obligations.
 - Do not send transfer instructions as if execution already happened.
+- Do not confuse statement availability with actual payday.

@@ -16,6 +16,7 @@ metadata:
       - when low balance, high utilization, or spending spike conditions are detected
       - when a payment is due without coverage
       - when cashflow risk is within 3 days
+      - when a paycheque watch window is active but the newest statement has not updated yet
 ---
 
 # Finance Alert Router
@@ -27,6 +28,7 @@ Use this skill when a risk condition should become an immediate, actionable aler
 - Credit near max
 - Payment due without coverage
 - Spending spike vs baseline
+- Paycheque expected soon but the newest statement is still stale or missing
 
 ## Alert shape
 1. What happened
@@ -41,8 +43,10 @@ Use this skill when a risk condition should become an immediate, actionable aler
 - Never recommend skipping minimum payments.
 - Escalate strongly when risk is real.
 - Stay quiet when stable.
+- If the paycheque watch window is active, keep checking daily until the statement updates.
 
 ## Pitfalls
 - Do not over-alert on ordinary spending.
 - Do not recommend transfers that drain the buffer.
 - Do not hide missing data behind confident language.
+- Do not confuse a visible stub with a settled payday.

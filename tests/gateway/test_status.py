@@ -99,8 +99,10 @@ class TestGatewayRuntimeStatus:
 
         payload = status.read_runtime_status()
         assert payload["gateway_state"] == "startup_failed"
+        assert payload["gateway_state_ko"] == "시작 실패"
         assert payload["exit_reason"] == "telegram conflict"
         assert payload["platforms"]["telegram"]["state"] == "fatal"
+        assert payload["platforms"]["telegram"]["state_ko"] == "치명적 오류"
         assert payload["platforms"]["telegram"]["error_code"] == "telegram_polling_conflict"
         assert payload["platforms"]["telegram"]["error_message"] == "another poller is active"
 

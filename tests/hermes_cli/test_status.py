@@ -39,6 +39,7 @@ def test_show_status_termux_gateway_section_skips_systemctl(monkeypatch, capsys,
     status_mod.show_status(SimpleNamespace(all=False, deep=False))
 
     output = capsys.readouterr().out
-    assert "Manager:      Termux / manual process" in output
+    assert "Manager:      Termux / 수동 실행" in output
     assert "Start with:   hermes gateway" in output
     assert "systemd (user)" not in output
+    assert "stopped" not in output

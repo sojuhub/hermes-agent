@@ -5378,9 +5378,10 @@ class HermesCLI:
                             # Session exists in DB — set title directly
                             try:
                                 if self._session_db.set_session_title(self.session_id, new_title):
-                                    _cprint(f"  Session title set: {new_title}")
+                                    _cprint(f"Session title set: {new_title}")
+                                    _cprint(f"/resume {new_title}")
                                 else:
-                                    _cprint("  Session not found in database.")
+                                    _cprint("Session not found in database.")
                             except ValueError as e:
                                 _cprint(f"  {e}")
                         else:
@@ -5403,6 +5404,7 @@ class HermesCLI:
                     session = self._session_db.get_session(self.session_id)
                     if session and session.get("title"):
                         _cprint(f"  Title: {session['title']}")
+                        _cprint(f"/resume {session['title']}")
                     elif self._pending_title:
                         _cprint(f"  Title (pending): {self._pending_title}")
                     else:

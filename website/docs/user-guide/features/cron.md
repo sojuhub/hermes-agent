@@ -210,15 +210,15 @@ The agent's final response is automatically delivered. You do not need to call `
 
 ### Response wrapping
 
-By default, delivered cron output is wrapped with a header and footer so the recipient knows it came from a scheduled task:
+By default, delivered cron output is wrapped with job metadata and a management hint, but the actual result is shown first so mobile notification previews stay useful:
 
 ```
-Cronjob Response: Morning feeds
--------------
-
 <agent output here>
 
-Note: The agent cannot see this message, and therefore cannot respond to it.
+job: Morning feeds
+job_id: abc123def456
+
+To stop or manage this job, send me a new message (e.g. "stop reminder Morning feeds").
 ```
 
 To deliver the raw agent output without the wrapper, set `cron.wrap_response` to `false`:

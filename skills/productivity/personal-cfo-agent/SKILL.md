@@ -51,7 +51,9 @@ Debt priority:
 4. Auto Loan minimum only
 
 Event types:
+- PAYCHEQUE_STUB_EVENT
 - PAYCHEQUE_EVENT
+- WEEKLY_FINANCE_EVENT
 - SNAPSHOT_EVENT
 - SPENDING_EVENT
 - RISK_EVENT
@@ -63,6 +65,16 @@ Event types:
 4. Return exact file paths if you created or updated artifacts.
 5. Run or request a smoke test for any implementation work.
 
+## Paycheque operating pattern
+- Treat paycheque work as three distinct modes:
+  1. PAYCHEQUE_STUB_EVENT: raw statement capture only
+  2. PAYCHEQUE_EVENT: actual payday / deposit action planning
+  3. WEEKLY_FINANCE_EVENT: summary that includes latest paycheque state
+- For the 7th/22nd pay cycle, begin the watch window 3 days before the expected payday and re-check daily until the newest statement updates.
+- Do not confuse statement availability with payday.
+- Do not turn stub capture into allocation math.
+- Keep the stub output short, raw, and Korean-first; save action planning for actual deposit day.
+
 ## Output format
 When acting as the finance operator, prefer:
 1. Today Actions
@@ -70,6 +82,12 @@ When acting as the finance operator, prefer:
 3. Upcoming Obligations
 4. Recommended Transfers
 5. Missing Data
+
+## Message cadence
+- Stub day: send when a new pay statement becomes visible.
+- Payday day: send when the actual deposit / payday action condition is met.
+- Weekly: send one weekly finance summary on the weekly schedule.
+- Outside those conditions: stay silent unless another money event triggers the finance module.
 
 ## Companion skills
 - finance-snapshot-ingest

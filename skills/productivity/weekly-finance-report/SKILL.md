@@ -27,6 +27,7 @@ Use this skill to assemble a weekly report for Soju’s personal CFO system.
 4. Risk flags
 5. 3 action recommendations
 6. Project ledger summary for wedding and Korea trip funds
+7. Latest paycheque / payday state if it changed this week
 
 ## Style
 - Quiet when stable

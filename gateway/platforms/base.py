@@ -1642,172 +1642,179 @@ class BasePlatformAdapter(ABC):
             if not response:
                 logger.debug("[%s] Handler returned empty/None response for %s", self.name, event.source.chat_id)
             if response:
-                # Extract MEDIA:<path> tags (from TTS tool) before other processing
-                media_files, response = self.extract_media(response)
-                
-                # Extract image URLs and send them as native platform attachments
-                images, text_content = self.extract_images(response)
-                # Strip any remaining internal directives from message body (fixes #1561)
-                text_content = text_content.replace("[[audio_as_voice]]", "").strip()
-                text_content = re.sub(r"MEDIA:\s*\S+", "", text_content).strip()
-                if images:
-                    logger.info("[%s] extract_images found %d image(s) in response (%d chars)", self.name, len(images), len(response))
+                response_parts = response if isinstance(response, (list, tuple)) else [response]
 
-                # Auto-detect bare local file paths for native media delivery
-                # (helps small models that don't use MEDIA: syntax)
-                local_files, text_content = self.extract_local_files(text_content)
-                if local_files:
-                    logger.info("[%s] extract_local_files found %d file(s) in response", self.name, len(local_files))
-                
-                # Auto-TTS: if voice message, generate audio FIRST (before sending text)
-                # Skipped when the chat has voice mode disabled (/voice off)
-                _tts_path = None
-                if (event.message_type == MessageType.VOICE
-                        and text_content
-                        and not media_files
-                        and event.source.chat_id not in self._auto_tts_disabled_chats):
-                    try:
-                        from tools.tts_tool import text_to_speech_tool, check_tts_requirements
-                        if check_tts_requirements():
-                            import json as _json
-                            speech_text = re.sub(r'[*_`#\[\]()]', '', text_content)[:4000].strip()
-                            if not speech_text:
-                                raise ValueError("Empty text after markdown cleanup")
-                            tts_result_str = await asyncio.to_thread(
-                                text_to_speech_tool, text=speech_text
+                async def _send_response_part(response_part):
+                    # Extract MEDIA:<path> tags (from TTS tool) before other processing
+                    media_files, response_text = self.extract_media(response_part)
+
+                    # Extract image URLs and send them as native platform attachments
+                    images, text_content = self.extract_images(response_text)
+                    # Strip any remaining internal directives from message body (fixes #1561)
+                    text_content = text_content.replace("[[audio_as_voice]]", "").strip()
+                    text_content = re.sub(r"MEDIA:\s*\S+", "", text_content).strip()
+                    if images:
+                        logger.info("[%s] extract_images found %d image(s) in response (%d chars)", self.name, len(images), len(response_text))
+
+                    # Auto-detect bare local file paths for native media delivery
+                    # (helps small models that don't use MEDIA: syntax)
+                    local_files, text_content = self.extract_local_files(text_content)
+                    if local_files:
+                        logger.info("[%s] extract_local_files found %d file(s) in response", self.name, len(local_files))
+
+                    # Auto-TTS: if voice message, generate audio FIRST (before sending text)
+                    # Skipped when the chat has voice mode disabled (/voice off)
+                    _tts_path = None
+                    if (event.message_type == MessageType.VOICE
+                            and text_content
+                            and not media_files
+                            and event.source.chat_id not in self._auto_tts_disabled_chats):
+                        try:
+                            from tools.tts_tool import text_to_speech_tool, check_tts_requirements
+                            if check_tts_requirements():
+                                import json as _json
+                                speech_text = re.sub(r'[*_`#\[\]()]', '', text_content)[:4000].strip()
+                                if not speech_text:
+                                    raise ValueError("Empty text after markdown cleanup")
+                                tts_result_str = await asyncio.to_thread(
+                                    text_to_speech_tool, text=speech_text
+                                )
+                                tts_data = _json.loads(tts_result_str)
+                                _tts_path = tts_data.get("file_path")
+                        except Exception as tts_err:
+                            logger.warning("[%s] Auto-TTS failed: %s", self.name, tts_err)
+
+                    # Play TTS audio before text (voice-first experience)
+                    if _tts_path and Path(_tts_path).exists():
+                        try:
+                            await self.play_tts(
+                                chat_id=event.source.chat_id,
+                                audio_path=_tts_path,
+                                metadata=_thread_metadata,
                             )
-                            tts_data = _json.loads(tts_result_str)
-                            _tts_path = tts_data.get("file_path")
-                    except Exception as tts_err:
-                        logger.warning("[%s] Auto-TTS failed: %s", self.name, tts_err)
+                        finally:
+                            try:
+                                os.remove(_tts_path)
+                            except OSError:
+                                pass
 
-                # Play TTS audio before text (voice-first experience)
-                if _tts_path and Path(_tts_path).exists():
-                    try:
-                        await self.play_tts(
+                    # Send the text portion
+                    if text_content:
+                        logger.info("[%s] Sending response (%d chars) to %s", self.name, len(text_content), event.source.chat_id)
+                        result = await self._send_with_retry(
                             chat_id=event.source.chat_id,
-                            audio_path=_tts_path,
+                            content=text_content,
+                            reply_to=event.message_id,
                             metadata=_thread_metadata,
                         )
-                    finally:
+                        _record_delivery(result)
+
+                    # Human-like pacing delay between text and media
+                    human_delay = self._get_human_delay()
+
+                    # Send extracted images as native attachments
+                    if images:
+                        logger.info("[%s] Extracted %d image(s) to send as attachments", self.name, len(images))
+                    for image_url, alt_text in images:
+                        if human_delay > 0:
+                            await asyncio.sleep(human_delay)
                         try:
-                            os.remove(_tts_path)
-                        except OSError:
-                            pass
+                            logger.info(
+                                "[%s] Sending image: %s (alt=%s)",
+                                self.name,
+                                safe_url_for_log(image_url),
+                                alt_text[:30] if alt_text else "",
+                            )
+                            # Route animated GIFs through send_animation for proper playback
+                            if self._is_animation_url(image_url):
+                                img_result = await self.send_animation(
+                                    chat_id=event.source.chat_id,
+                                    animation_url=image_url,
+                                    caption=alt_text if alt_text else None,
+                                    metadata=_thread_metadata,
+                                )
+                            else:
+                                img_result = await self.send_image(
+                                    chat_id=event.source.chat_id,
+                                    image_url=image_url,
+                                    caption=alt_text if alt_text else None,
+                                    metadata=_thread_metadata,
+                                )
+                            if not img_result.success:
+                                logger.error("[%s] Failed to send image: %s", self.name, img_result.error)
+                        except Exception as img_err:
+                            logger.error("[%s] Error sending image: %s", self.name, img_err, exc_info=True)
 
-                # Send the text portion
-                if text_content:
-                    logger.info("[%s] Sending response (%d chars) to %s", self.name, len(text_content), event.source.chat_id)
-                    result = await self._send_with_retry(
-                        chat_id=event.source.chat_id,
-                        content=text_content,
-                        reply_to=event.message_id,
-                        metadata=_thread_metadata,
-                    )
-                    _record_delivery(result)
+                    # Send extracted media files — route by file type
+                    _AUDIO_EXTS = {'.ogg', '.opus', '.mp3', '.wav', '.m4a'}
+                    _VIDEO_EXTS = {'.mp4', '.mov', '.avi', '.mkv', '.webm', '.3gp'}
+                    _IMAGE_EXTS = {'.jpg', '.jpeg', '.png', '.webp', '.gif'}
 
-                # Human-like pacing delay between text and media
-                human_delay = self._get_human_delay()
+                    for media_path, is_voice in media_files:
+                        if human_delay > 0:
+                            await asyncio.sleep(human_delay)
+                        try:
+                            ext = Path(media_path).suffix.lower()
+                            if ext in _AUDIO_EXTS:
+                                media_result = await self.send_voice(
+                                    chat_id=event.source.chat_id,
+                                    audio_path=media_path,
+                                    metadata=_thread_metadata,
+                                )
+                            elif ext in _VIDEO_EXTS:
+                                media_result = await self.send_video(
+                                    chat_id=event.source.chat_id,
+                                    video_path=media_path,
+                                    metadata=_thread_metadata,
+                                )
+                            elif ext in _IMAGE_EXTS:
+                                media_result = await self.send_image_file(
+                                    chat_id=event.source.chat_id,
+                                    image_path=media_path,
+                                    metadata=_thread_metadata,
+                                )
+                            else:
+                                media_result = await self.send_document(
+                                    chat_id=event.source.chat_id,
+                                    file_path=media_path,
+                                    metadata=_thread_metadata,
+                                )
 
-                # Send extracted images as native attachments
-                if images:
-                    logger.info("[%s] Extracted %d image(s) to send as attachments", self.name, len(images))
-                for image_url, alt_text in images:
-                    if human_delay > 0:
-                        await asyncio.sleep(human_delay)
-                    try:
-                        logger.info(
-                            "[%s] Sending image: %s (alt=%s)",
-                            self.name,
-                            safe_url_for_log(image_url),
-                            alt_text[:30] if alt_text else "",
-                        )
-                        # Route animated GIFs through send_animation for proper playback
-                        if self._is_animation_url(image_url):
-                            img_result = await self.send_animation(
-                                chat_id=event.source.chat_id,
-                                animation_url=image_url,
-                                caption=alt_text if alt_text else None,
-                                metadata=_thread_metadata,
-                            )
-                        else:
-                            img_result = await self.send_image(
-                                chat_id=event.source.chat_id,
-                                image_url=image_url,
-                                caption=alt_text if alt_text else None,
-                                metadata=_thread_metadata,
-                            )
-                        if not img_result.success:
-                            logger.error("[%s] Failed to send image: %s", self.name, img_result.error)
-                    except Exception as img_err:
-                        logger.error("[%s] Error sending image: %s", self.name, img_err, exc_info=True)
+                            if not media_result.success:
+                                logger.warning("[%s] Failed to send media (%s): %s", self.name, ext, media_result.error)
+                        except Exception as media_err:
+                            logger.warning("[%s] Error sending media: %s", self.name, media_err)
 
-                # Send extracted media files — route by file type
-                _AUDIO_EXTS = {'.ogg', '.opus', '.mp3', '.wav', '.m4a'}
-                _VIDEO_EXTS = {'.mp4', '.mov', '.avi', '.mkv', '.webm', '.3gp'}
-                _IMAGE_EXTS = {'.jpg', '.jpeg', '.png', '.webp', '.gif'}
+                    # Send auto-detected local files as native attachments
+                    for file_path in local_files:
+                        if human_delay > 0:
+                            await asyncio.sleep(human_delay)
+                        try:
+                            ext = Path(file_path).suffix.lower()
+                            if ext in _IMAGE_EXTS:
+                                await self.send_image_file(
+                                    chat_id=event.source.chat_id,
+                                    image_path=file_path,
+                                    metadata=_thread_metadata,
+                                )
+                            elif ext in _VIDEO_EXTS:
+                                await self.send_video(
+                                    chat_id=event.source.chat_id,
+                                    video_path=file_path,
+                                    metadata=_thread_metadata,
+                                )
+                            else:
+                                await self.send_document(
+                                    chat_id=event.source.chat_id,
+                                    file_path=file_path,
+                                    metadata=_thread_metadata,
+                                )
+                        except Exception as file_err:
+                            logger.error("[%s] Error sending local file %s: %s", self.name, file_path, file_err)
 
-                for media_path, is_voice in media_files:
-                    if human_delay > 0:
-                        await asyncio.sleep(human_delay)
-                    try:
-                        ext = Path(media_path).suffix.lower()
-                        if ext in _AUDIO_EXTS:
-                            media_result = await self.send_voice(
-                                chat_id=event.source.chat_id,
-                                audio_path=media_path,
-                                metadata=_thread_metadata,
-                            )
-                        elif ext in _VIDEO_EXTS:
-                            media_result = await self.send_video(
-                                chat_id=event.source.chat_id,
-                                video_path=media_path,
-                                metadata=_thread_metadata,
-                            )
-                        elif ext in _IMAGE_EXTS:
-                            media_result = await self.send_image_file(
-                                chat_id=event.source.chat_id,
-                                image_path=media_path,
-                                metadata=_thread_metadata,
-                            )
-                        else:
-                            media_result = await self.send_document(
-                                chat_id=event.source.chat_id,
-                                file_path=media_path,
-                                metadata=_thread_metadata,
-                            )
-
-                        if not media_result.success:
-                            logger.warning("[%s] Failed to send media (%s): %s", self.name, ext, media_result.error)
-                    except Exception as media_err:
-                        logger.warning("[%s] Error sending media: %s", self.name, media_err)
-
-                # Send auto-detected local files as native attachments
-                for file_path in local_files:
-                    if human_delay > 0:
-                        await asyncio.sleep(human_delay)
-                    try:
-                        ext = Path(file_path).suffix.lower()
-                        if ext in _IMAGE_EXTS:
-                            await self.send_image_file(
-                                chat_id=event.source.chat_id,
-                                image_path=file_path,
-                                metadata=_thread_metadata,
-                            )
-                        elif ext in _VIDEO_EXTS:
-                            await self.send_video(
-                                chat_id=event.source.chat_id,
-                                video_path=file_path,
-                                metadata=_thread_metadata,
-                            )
-                        else:
-                            await self.send_document(
-                                chat_id=event.source.chat_id,
-                                file_path=file_path,
-                                metadata=_thread_metadata,
-                            )
-                    except Exception as file_err:
-                        logger.error("[%s] Error sending local file %s: %s", self.name, file_path, file_err)
+                for _response_part in response_parts:
+                    if _response_part:
+                        await _send_response_part(_response_part)
 
             # Determine overall success for the processing hook
             processing_ok = delivery_succeeded if delivery_attempted else not bool(response)

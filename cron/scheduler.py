@@ -33,6 +33,7 @@ from typing import Optional
 # the module) fail with ModuleNotFoundError for hermes_time et al.
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+from agent.notification_format import format_result_first_message
 from hermes_constants import get_hermes_home
 from hermes_cli.config import load_config
 from hermes_time import now as _hermes_now
@@ -276,9 +277,10 @@ def _deliver_result(job: dict, content: str, adapters=None, loop=None) -> Option
         logger.warning("Job '%s': %s", job["id"], msg)
         return msg
 
-    # Optionally wrap the content with a header/footer so the user knows this
-    # is a cron delivery.  Wrapping is on by default; set cron.wrap_response: false
-    # in config.yaml for clean output.
+    # Optionally wrap the content with job metadata / management help so the user
+    # knows this is a cron delivery. Wrapping is on by default; set
+    # cron.wrap_response: false in config.yaml for clean output. Keep the actual
+    # result first so push previews show useful content on lock screens.
     wrap_response = True
     try:
         user_cfg = load_config()
@@ -289,12 +291,16 @@ def _deliver_result(job: dict, content: str, adapters=None, loop=None) -> Option
     if wrap_response:
         task_name = job.get("name", job["id"])
         job_id = job.get("id", "")
-        delivery_content = (
-            f"Cronjob Response: {task_name}\n"
-            f"(job_id: {job_id})\n"
-            f"-------------\n\n"
-            f"{content}\n\n"
-            f"To stop or manage this job, send me a new message (e.g. \"stop reminder {task_name}\")."
+        delivery_content = format_result_first_message(
+            content,
+            meta_lines=[
+                f"job: {task_name}",
+                f"job_id: {job_id}",
+            ],
+            footer=(
+                f"To stop or manage this job, send me a new message "
+                f"(e.g. \"stop reminder {task_name}\")."
+            ),
         )
     else:
         delivery_content = content

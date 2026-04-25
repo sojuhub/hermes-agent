@@ -255,6 +255,50 @@ def extract_skill_conditions(frontmatter: Dict[str, Any]) -> Dict[str, List]:
     }
 
 
+def extract_skill_routing_hints(frontmatter: Dict[str, Any]) -> Dict[str, List[str]]:
+    """Extract lightweight routing metadata for skill selection and handoffs.
+
+    This surfaces the human-designed call boundary for a skill so the prompt
+    can nudge the model toward the right skill graph instead of treating skills
+    as isolated islands.
+    """
+    metadata = frontmatter.get("metadata")
+    if not isinstance(metadata, dict):
+        metadata = {}
+    hermes = metadata.get("hermes") or {}
+    if not isinstance(hermes, dict):
+        hermes = {}
+    def _as_list(value) -> List[str]:
+        if not value:
+            return []
+        if isinstance(value, str):
+            value = [value]
+        if not isinstance(value, list):
+            return []
+        result: List[str] = []
+        seen: set[str] = set()
+        for item in value:
+            text = str(item).strip()
+            if not text or text in seen:
+                continue
+            seen.add(text)
+            result.append(text)
+        return result
+
+    triggers = hermes.get("triggers")
+    if triggers is None:
+        triggers = frontmatter.get("triggers")
+
+    related = hermes.get("related_skills")
+    if related is None:
+        related = frontmatter.get("related_skills")
+
+    return {
+        "triggers": _as_list(triggers),
+        "related_skills": _as_list(related),
+    }
+
+
 # ── Skill config extraction ───────────────────────────────────────────────
 
 
