@@ -43,6 +43,8 @@ import threading
 import time
 import uuid
 
+import hermes_time
+
 _IS_WINDOWS = platform.system() == "Windows"
 from typing import Any, Dict, List, Optional
 
@@ -786,7 +788,7 @@ def _execute_remote(
             f"HERMES_RPC_DIR={shlex.quote(f'{sandbox_dir}/rpc')} "
             f"PYTHONDONTWRITEBYTECODE=1"
         )
-        tz = os.getenv("HERMES_TIMEZONE", "").strip()
+        tz = hermes_time.get_timezone_name().strip()
         if tz:
             env_prefix += f" TZ={tz}"
 
@@ -1014,9 +1016,9 @@ def execute_code(
         _hermes_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         _existing_pp = child_env.get("PYTHONPATH", "")
         child_env["PYTHONPATH"] = _hermes_root + (os.pathsep + _existing_pp if _existing_pp else "")
-        # Inject user's configured timezone so datetime.now() in sandboxed
-        # code reflects the correct wall-clock time.
-        _tz_name = os.getenv("HERMES_TIMEZONE", "").strip()
+        # Inject the effective Hermes timezone so datetime.now() in sandboxed
+        # code reflects the correct wall-clock time, including travel-window overrides.
+        _tz_name = hermes_time.get_timezone_name().strip()
         if _tz_name:
             child_env["TZ"] = _tz_name
 

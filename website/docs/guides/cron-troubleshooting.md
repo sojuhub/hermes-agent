@@ -90,7 +90,7 @@ Each messaging platform bot needs specific permissions to receive messages. If d
 
 ### Check 4: Response wrapping
 
-By default, cron responses are wrapped with a header and footer (`cron.wrap_response: true` in `config.yaml`). Some platforms or integrations may not handle this well. To disable:
+By default, cron responses are sent result-first with no wrapper (`cron.wrap_response: false` in `config.yaml`). If you explicitly enable wrapping, metadata is appended after the result. Some platforms or integrations may not need wrapping at all.
 
 ```yaml
 cron:

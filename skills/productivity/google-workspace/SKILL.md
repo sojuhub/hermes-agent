@@ -204,6 +204,9 @@ $GAPI calendar create --summary "Team Standup" --start 2026-03-01T10:00:00-06:00
 $GAPI calendar create --summary "Lunch" --start 2026-03-01T12:00:00Z --end 2026-03-01T13:00:00Z --location "Cafe"
 $GAPI calendar create --summary "Review" --start 2026-03-01T14:00:00Z --end 2026-03-01T15:00:00Z --attendees "alice@co.com,bob@co.com"
 
+# Update event (same effective-timezone normalization as create)
+$GAPI calendar update EVENT_ID --summary "Updated Standup" --start 2026-03-01T11:00:00-06:00 --end 2026-03-01T11:30:00-06:00
+
 # Delete event
 $GAPI calendar delete EVENT_ID
 ```
@@ -258,8 +261,12 @@ All commands return JSON. Parse with `jq` or read directly. Key fields:
 1. **Never send email or create/delete events without confirming with the user first.** Show the draft content and ask for approval.
 2. **Check auth before first use** — run `setup.py --check`. If it fails, guide the user through setup.
 3. **Use the Gmail search syntax reference** for complex queries — load it with `skill_view("google-workspace", file_path="references/gmail-search-syntax.md")`.
-4. **Calendar times must include timezone** — always use ISO 8601 with offset (e.g., `2026-03-01T10:00:00-06:00`) or UTC (`Z`).
-5. **Respect rate limits** — avoid rapid-fire sequential API calls. Batch reads when possible.
+4. **Calendar times must include timezone** — always use ISO 8601 with offset (e.g., `2026-03-01T10:00:00-06:00`) or UTC (`Z`). If the user does not give a timezone, interpret the time in the user's local timezone (Soju: Vancouver / America-Vancouver) and convert it before sending it to Google.
+   - Use Hermes' effective timezone helper (`hermes_time.now()` / `hermes_time.get_timezone()` / `hermes_time.get_timezone_name()`) instead of assuming UTC.
+   - For calendar create/update/list flows, preserve wall-clock intent in the effective local timezone and only convert at the API boundary.
+   - If a naive time comes in (no offset), attach the user's current effective timezone before building the Google request.
+5. **Validate the timezone behavior with tests** — cover create/update/list paths for both explicit-offset timestamps and naive timestamps. A good regression target is `tests/skills/test_google_workspace_api.py`.
+6. **Respect rate limits** — avoid rapid-fire sequential API calls. Batch reads when possible.
 
 ## Troubleshooting
 

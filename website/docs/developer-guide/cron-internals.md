@@ -186,9 +186,7 @@ For Telegram topics, use the format `telegram:<chat_id>:<thread_id>` (e.g., `tel
 
 ### Response Wrapping
 
-By default (`cron.wrap_response: true`), cron deliveries are wrapped with:
-- A header identifying the cron job name and task
-- A footer noting the agent cannot see the delivered message in conversation
+By default (`cron.wrap_response: false`), cron deliveries are sent result-first as-is. If you opt into wrapping, Hermes prefixes the job metadata after the result so previews stay useful.
 
 The `[SILENT]` prefix in a cron response suppresses delivery entirely — useful for jobs that only need to write to files or perform side effects.
 

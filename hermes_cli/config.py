@@ -681,9 +681,10 @@ DEFAULT_CONFIG = {
     },
 
     "cron": {
-        # Wrap delivered cron responses with a header (task name) and footer
-        # ("The agent cannot see this message").  Set to false for clean output.
-        "wrap_response": True,
+        # Keep cron deliveries result-first by default. When false, the message
+        # is delivered as-is (body first, no wrapper/footer). Set to true only
+        # if you explicitly want metadata/footer wrapping.
+        "wrap_response": False,
     },
 
     # Logging — controls file logging to ~/.hermes/logs/.

@@ -278,13 +278,12 @@ def _deliver_result(job: dict, content: str, adapters=None, loop=None) -> Option
         return msg
 
     # Optionally wrap the content with job metadata / management help so the user
-    # knows this is a cron delivery. Wrapping is on by default; set
-    # cron.wrap_response: false in config.yaml for clean output. Keep the actual
-    # result first so push previews show useful content on lock screens.
-    wrap_response = True
+    # knows this is a cron delivery. Wrapping is opt-in; keep it off for
+    # result-first previews. If enabled, metadata is appended after the result.
+    wrap_response = False
     try:
         user_cfg = load_config()
-        wrap_response = user_cfg.get("cron", {}).get("wrap_response", True)
+        wrap_response = user_cfg.get("cron", {}).get("wrap_response", False)
     except Exception:
         pass
 

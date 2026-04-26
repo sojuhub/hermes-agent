@@ -592,6 +592,9 @@ class TestCustomProviderCompatibility:
 class TestInterimAssistantMessageConfig:
     """Test the explicit gateway interim-message config gate."""
 
+    def test_default_config_disables_cron_response_wrapping(self):
+        assert DEFAULT_CONFIG["cron"]["wrap_response"] is False
+
     def test_default_config_enables_interim_assistant_messages(self):
         assert DEFAULT_CONFIG["display"]["interim_assistant_messages"] is True
 

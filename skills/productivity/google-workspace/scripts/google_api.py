@@ -30,6 +30,9 @@ import sys
 from datetime import datetime, timedelta, timezone
 from email.mime.text import MIMEText
 from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import hermes_time
 
 HERMES_HOME = Path(os.getenv("HERMES_HOME", Path.home() / ".hermes"))
 TOKEN_PATH = HERMES_HOME / "google_token.json"
@@ -158,6 +161,81 @@ def _datetime_with_timezone(value: str) -> str:
     if "+" in tail or "-" in tail:
         return value
     return value + "Z"
+
+
+def _calendar_timezone() -> ZoneInfo:
+    tz_name = hermes_time.get_timezone_name().strip()
+    if tz_name:
+        try:
+            return ZoneInfo(tz_name)
+        except Exception:
+            pass
+
+    tz = hermes_time.get_timezone()
+    if tz is not None:
+        return tz
+    try:
+        return ZoneInfo("America/Vancouver")
+    except Exception:
+        fallback = datetime.now().astimezone().tzinfo
+        return fallback if fallback is not None else timezone.utc
+
+
+def _calendar_timezone_name() -> str:
+    tz = _calendar_timezone()
+    return getattr(tz, "key", str(tz))
+
+
+def _calendar_now() -> datetime:
+    return hermes_time.now().astimezone(_calendar_timezone())
+
+
+def _normalize_calendar_datetime(value: str) -> str:
+    """Normalize calendar datetimes into the user's local wall-clock timezone."""
+    if not value:
+        return value
+
+    text = value.strip()
+    if not text or "T" not in text:
+        return text
+
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+
+    dt = datetime.fromisoformat(text)
+    tz = _calendar_timezone()
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=tz)
+    else:
+        dt = dt.astimezone(tz)
+    return dt.isoformat()
+
+
+def _build_calendar_event_payload(args) -> dict:
+    calendar_tz_name = _calendar_timezone_name()
+    event = {}
+
+    if getattr(args, "summary", ""):
+        event["summary"] = args.summary
+    if getattr(args, "start", ""):
+        event["start"] = {
+            "dateTime": _normalize_calendar_datetime(args.start),
+            "timeZone": calendar_tz_name,
+        }
+    if getattr(args, "end", ""):
+        event["end"] = {
+            "dateTime": _normalize_calendar_datetime(args.end),
+            "timeZone": calendar_tz_name,
+        }
+    if getattr(args, "location", ""):
+        event["location"] = args.location
+    if getattr(args, "description", ""):
+        event["description"] = args.description
+    attendees = getattr(args, "attendees", "")
+    if attendees:
+        event["attendees"] = [{"email": e.strip()} for e in attendees.split(",") if e.strip()]
+
+    return event
 
 
 def get_credentials():
@@ -439,9 +517,9 @@ def gmail_modify(args):
 
 
 def calendar_list(args):
-    now = datetime.now(timezone.utc)
-    time_min = _datetime_with_timezone(args.start or now.isoformat())
-    time_max = _datetime_with_timezone(args.end or (now + timedelta(days=7)).isoformat())
+    now = _calendar_now()
+    time_min = _normalize_calendar_datetime(args.start or now.isoformat())
+    time_max = _normalize_calendar_datetime(args.end or (now + timedelta(days=7)).isoformat())
 
     if _gws_binary():
         results = _run_gws(
@@ -493,17 +571,7 @@ def calendar_list(args):
 
 
 def calendar_create(args):
-    event = {
-        "summary": args.summary,
-        "start": {"dateTime": args.start},
-        "end": {"dateTime": args.end},
-    }
-    if args.location:
-        event["location"] = args.location
-    if args.description:
-        event["description"] = args.description
-    if args.attendees:
-        event["attendees"] = [{"email": e.strip()} for e in args.attendees.split(",") if e.strip()]
+    event = _build_calendar_event_payload(args)
 
     if _gws_binary():
         result = _run_gws(
@@ -539,6 +607,33 @@ def calendar_delete(args):
     service = build_service("calendar", "v3")
     service.events().delete(calendarId=args.calendar, eventId=args.event_id).execute()
     print(json.dumps({"status": "deleted", "eventId": args.event_id}))
+
+
+def calendar_update(args):
+    event = _build_calendar_event_payload(args)
+
+    if _gws_binary():
+        result = _run_gws(
+            ["calendar", "events", "update"],
+            params={"calendarId": args.calendar, "eventId": args.event_id},
+            body=event,
+        )
+        print(json.dumps({
+            "status": "updated",
+            "id": result["id"],
+            "summary": result.get("summary", ""),
+            "htmlLink": result.get("htmlLink", ""),
+        }, indent=2))
+        return
+
+    service = build_service("calendar", "v3")
+    result = service.events().update(calendarId=args.calendar, eventId=args.event_id, body=event).execute()
+    print(json.dumps({
+        "status": "updated",
+        "id": result["id"],
+        "summary": result.get("summary", ""),
+        "htmlLink": result.get("htmlLink", ""),
+    }, indent=2))
 
 
 # =========================================================================
@@ -775,8 +870,8 @@ def main():
 
     p = cal_sub.add_parser("create")
     p.add_argument("--summary", required=True)
-    p.add_argument("--start", required=True, help="Start (ISO 8601 with timezone)")
-    p.add_argument("--end", required=True, help="End (ISO 8601 with timezone)")
+    p.add_argument("--start", required=True, help="Start (ISO 8601; defaults to Vancouver local time if timezone omitted)")
+    p.add_argument("--end", required=True, help="End (ISO 8601; defaults to Vancouver local time if timezone omitted)")
     p.add_argument("--location", default="")
     p.add_argument("--description", default="")
     p.add_argument("--attendees", default="", help="Comma-separated email addresses")
@@ -787,6 +882,17 @@ def main():
     p.add_argument("event_id")
     p.add_argument("--calendar", default="primary")
     p.set_defaults(func=calendar_delete)
+
+    p = cal_sub.add_parser("update")
+    p.add_argument("event_id")
+    p.add_argument("--summary", required=True)
+    p.add_argument("--start", required=True, help="Start (ISO 8601; defaults to effective local time if timezone omitted)")
+    p.add_argument("--end", required=True, help="End (ISO 8601; defaults to effective local time if timezone omitted)")
+    p.add_argument("--location", default="")
+    p.add_argument("--description", default="")
+    p.add_argument("--attendees", default="", help="Comma-separated email addresses")
+    p.add_argument("--calendar", default="primary")
+    p.set_defaults(func=calendar_update)
 
     # --- Drive ---
     drv = sub.add_parser("drive")

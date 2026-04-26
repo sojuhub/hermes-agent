@@ -9,6 +9,7 @@ Covers:
   - Backward compatibility with naive timestamps
 """
 
+import json
 import os
 import logging
 import sys
@@ -25,6 +26,27 @@ def _reset_hermes_time_cache():
     hermes_time._cached_tz = None
     hermes_time._cached_tz_name = None
     hermes_time._cache_resolved = False
+
+
+def _write_secretary_state(home, *, start_local: str, end_local: str, active_timezone: str = "Asia/Seoul"):
+    state_dir = home / "secretary-os"
+    state_dir.mkdir(parents=True, exist_ok=True)
+    state = {
+        "home_timezone": "America/Vancouver",
+        "time_policy": {
+            "canonical_timezone": "America/Vancouver",
+            "execution_timezone_strategy": "switch to travel-local timezone when inside a declared travel window",
+            "travel_windows": [
+                {
+                    "name": "korea-trip-test",
+                    "active_timezone": active_timezone,
+                    "start_local": start_local,
+                    "end_local": end_local,
+                }
+            ],
+        },
+    }
+    (state_dir / "state.json").write_text(json.dumps(state), encoding="utf-8")
 
 
 # =========================================================================
@@ -129,6 +151,37 @@ class TestGetTimezone:
         tz = hermes_time.get_timezone()
         assert tz is None
 
+    def test_active_travel_window_overrides_canonical_timezone(self, tmp_path, monkeypatch):
+        hermes_home = tmp_path / ".hermes"
+        hermes_home.mkdir()
+        monkeypatch.setenv("HERMES_HOME", str(hermes_home))
+        monkeypatch.setenv("HERMES_TIMEZONE", "America/Vancouver")
+        (hermes_home / "config.yaml").write_text('timezone: "America/Vancouver"\n', encoding="utf-8")
+        _write_secretary_state(
+            hermes_home,
+            start_local="2026-05-10T21:40:00+09:00",
+            end_local="2026-06-06T20:40:00+09:00",
+        )
+        with patch("hermes_time._utc_now", return_value=datetime(2026, 5, 20, 12, 0, 0, tzinfo=timezone.utc)):
+            tz = hermes_time.get_timezone()
+        assert isinstance(tz, ZoneInfo)
+        assert str(tz) == "Asia/Seoul"
+
+    def test_inactive_travel_window_keeps_canonical_timezone(self, tmp_path, monkeypatch):
+        hermes_home = tmp_path / ".hermes"
+        hermes_home.mkdir()
+        monkeypatch.setenv("HERMES_HOME", str(hermes_home))
+        monkeypatch.setenv("HERMES_TIMEZONE", "America/Vancouver")
+        (hermes_home / "config.yaml").write_text('timezone: "America/Vancouver"\n', encoding="utf-8")
+        _write_secretary_state(
+            hermes_home,
+            start_local="2026-05-10T21:40:00+09:00",
+            end_local="2026-06-06T20:40:00+09:00",
+        )
+        with patch("hermes_time._utc_now", return_value=datetime(2026, 4, 20, 12, 0, 0, tzinfo=timezone.utc)):
+            tz = hermes_time.get_timezone()
+        assert isinstance(tz, ZoneInfo)
+        assert str(tz) == "America/Vancouver"
 
 
 # =========================================================================
@@ -199,6 +252,31 @@ class TestCodeExecutionTZ:
             ))
         assert result["status"] == "success"
         assert "NOT_SET" in result["output"]
+
+    def test_travel_window_timezone_injected_when_active(self, tmp_path, monkeypatch):
+        """Active travel windows should inject the travel-local TZ into child env."""
+        import json as _json
+        hermes_home = tmp_path / ".hermes"
+        hermes_home.mkdir()
+        monkeypatch.setenv("HERMES_HOME", str(hermes_home))
+        monkeypatch.setenv("HERMES_TIMEZONE", "America/Vancouver")
+        (hermes_home / "config.yaml").write_text('timezone: "America/Vancouver"\n', encoding="utf-8")
+        _write_secretary_state(
+            hermes_home,
+            start_local="2026-05-10T21:40:00+09:00",
+            end_local="2026-06-06T20:40:00+09:00",
+        )
+        _reset_hermes_time_cache()
+
+        with patch("hermes_time._utc_now", return_value=datetime(2026, 5, 20, 12, 0, 0, tzinfo=timezone.utc)):
+            with patch("model_tools.handle_function_call", side_effect=self._mock_handle):
+                result = _json.loads(self._execute_code(
+                    code='import os; print(os.environ.get("TZ", "NOT_SET"))',
+                    task_id="tz-travel-window",
+                    enabled_tools=[],
+                ))
+        assert result["status"] == "success"
+        assert "Asia/Seoul" in result["output"]
 
 
 # =========================================================================

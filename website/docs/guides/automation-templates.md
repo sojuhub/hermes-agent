@@ -497,23 +497,24 @@ Deliver as a clean, scannable message." \
 
 Combine multiple skills for a comprehensive weekly security review.
 
-**Trigger:** Schedule (weekly)
+**Trigger:** Schedule (weekly, Saturday 6:00 AM Vancouver time)
 
 ```bash
-hermes cron create "0 3 * * 0" \
-  "Run a comprehensive security audit of the hermes-agent codebase.
+hermes cron create "0 6 * * 6" \
+  "Run a comprehensive security audit of the current codebase.
 
-1. Check for dependency vulnerabilities (pip audit, npm audit)
+1. Check for dependency vulnerabilities (npm audit, repo dependency review)
 2. Search the codebase for common security anti-patterns:
    - Hardcoded secrets or API keys
    - SQL injection vectors (string formatting in queries)
    - Path traversal risks (user input in file paths without validation)
    - Unsafe deserialization (pickle.loads, yaml.load without SafeLoader)
 3. Review recent commits (last 7 days) for security-relevant changes
-4. Check if any new environment variables were added without being documented
+4. Fix safe issues directly in tracked files when low-risk and obvious
+5. If a real secret is exposed, redact it in tracked files and clearly flag manual rotation
 
-Write a security report with findings categorized by severity (Critical, High, Medium, Low).
-If nothing found, report a clean bill of health." \
+Write a concise security report with findings categorized by severity (Critical, High, Medium, Low).
+Always send a clean-bill-of-health message if nothing is found." \
   --skills "codebase-security-audit" \
   --name "Weekly security audit" \
   --deliver telegram
